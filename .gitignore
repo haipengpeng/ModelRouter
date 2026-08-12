@@ -1,0 +1,7 @@
+/target
+.env
+.env.backup-*
+.env.example.backup-*
+/config.toml
+.claude/settings.json
+.vscode/settings.json
