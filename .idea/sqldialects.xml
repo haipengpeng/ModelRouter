@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="SqlDialectMappings">
+    <file url="file://$PROJECT_DIR$/migrations/0001_enterprise_foundation.sql" dialect="GenericSQL" />
+    <file url="file://$PROJECT_DIR$/migrations/0002_idempotency_and_leases.sql" dialect="GenericSQL" />
+    <file url="file://$PROJECT_DIR$/migrations/0003_transactional_budgets.sql" dialect="GenericSQL" />
+    <file url="file://$PROJECT_DIR$/migrations/0004_redact_historical_error_details.sql" dialect="GenericSQL" />
+    <file url="file://$PROJECT_DIR$/migrations/0005_current_operational_schema.sql" dialect="GenericSQL" />
+    <file url="file://$PROJECT_DIR$/migrations/0006_operational_query_indexes.sql" dialect="GenericSQL" />
+    <file url="file://$PROJECT_DIR$/migrations/0007_smart_routing_decisions.sql" dialect="GenericSQL" />
+    <file url="file://$PROJECT_DIR$/migrations/0008_state_document_revisions.sql" dialect="GenericSQL" />
+  </component>
+</project>

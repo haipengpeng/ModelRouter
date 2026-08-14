@@ -1,0 +1,84 @@
+name: modelrouter-production
+
+# Phase-one production profile: one ModelRouter instance, an external managed
+# PostgreSQL database, and secret-manager-rendered runtime environment. This
+# file deliberately has no PostgreSQL service and no repository .env mount.
+services:
+  modelrouter:
+    image: ${MODELROUTER_IMAGE:?set a digest-pinned ModelRouter image}
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    env_file:
+      - path: ${MODELROUTER_RUNTIME_ENV_FILE:?set a secret-manager-rendered runtime env file}
+        required: true
+    environment:
+      MODELROUTER_BIND: 0.0.0.0:38082
+      MODELROUTER_CONFIG: /config/config.toml
+      MODELROUTER_ENV_FILE: /run/modelrouter/no-repository-env
+      MODELROUTER_STATE_DIR: /data
+      MODELROUTER_ENTERPRISE_MODE: "1"
+      MODELROUTER_DATABASE_TLS_MODE: verify-full
+      MODELROUTER_REQUIRE_CONTROL_API_KEYS: "1"
+      MODELROUTER_ADMIN_COOKIE_SECURE: "1"
+      MODELROUTER_LOCAL_EXECUTING_PER_USER: "1"
+      MODELROUTER_LOCAL_QUEUED_PER_USER: "2"
+      MODELROUTER_LOCAL_QUEUE_GLOBAL: "16"
+      MODELROUTER_BATCH_QUEUE_GLOBAL: "16"
+      MODELROUTER_LOCAL_OVERFLOW_AFTER_SECONDS: "5"
+      MODELROUTER_LOCAL_STRICT_WAIT_SECONDS: "60"
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - ${MODELROUTER_API_PUBLISH:-127.0.0.1:38082}:38082
+    volumes:
+      - modelrouter-data:/data
+      - type: bind
+        source: ${MODELROUTER_CONFIG_FILE:?set the reviewed non-secret config.toml path}
+        target: /config/config.toml
+        read_only: true
+      - type: bind
+        source: ${MODELROUTER_DATABASE_CA_FILE:?set the managed PostgreSQL CA file}
+        target: /run/modelrouter/database-ca.pem
+        read_only: true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: ${MODELROUTER_LOG_MAX_SIZE:-10m}
+        max-file: "${MODELROUTER_LOG_MAX_FILES:-5}"
+
+  dashboard:
+    image: ${MODELROUTER_DASHBOARD_IMAGE:?set a digest-pinned dashboard image}
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    depends_on:
+      modelrouter:
+        condition: service_healthy
+    ports:
+      - ${MODELROUTER_DASHBOARD_PUBLISH:-127.0.0.1:33002}:8080
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: ${MODELROUTER_LOG_MAX_SIZE:-10m}
+        max-file: "${MODELROUTER_LOG_MAX_FILES:-5}"
+
+volumes:
+  modelrouter-data:
+
+networks:
+  default:
+    name: ${MODELROUTER_NETWORK_NAME:-modelrouter_default}
+    external: true

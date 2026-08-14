@@ -8,7 +8,7 @@ max_request_body_bytes = 33554432
 max_concurrent_requests = 64
 
 [auth]
-token_env = "MODELPORT_AUTH_TOKEN"
+token_env = "MODELROUTER_AUTH_TOKEN"
 
 # DeepSeek's Anthropic-compatible endpoint keeps the client contract intact.
 [providers.deepseek]
@@ -49,7 +49,7 @@ policy_version = "builtin-v1"
 activation_percent = 0
 
 [routing.groups.general]
-aliases = ["modelport-auto"]
+aliases = ["modelrouter-auto"]
 default_profile = "balanced"
 
 [[routing.groups.general.candidates]]

@@ -1,0 +1,113 @@
+name: modelrouter
+
+services:
+  postgres:
+    image: postgres:18.4-alpine
+    environment:
+      POSTGRES_DB: modelrouter
+      POSTGRES_USER: modelrouter
+      POSTGRES_PASSWORD: ${MODELROUTER_POSTGRES_PASSWORD:?set MODELROUTER_POSTGRES_PASSWORD in .env}
+      PGDATA: /var/lib/postgresql/18/docker
+    volumes:
+      - modelrouter-postgres-18:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 5
+
+  modelrouter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODELROUTER_VERSION: ${MODELROUTER_VERSION:-0.1.0}
+        MODELROUTER_SOURCE_REVISION: ${MODELROUTER_SOURCE_REVISION:-unknown}
+        MODELROUTER_SOURCE_STATE: ${MODELROUTER_SOURCE_STATE:-unknown}
+        MODELROUTER_BUILD_DATE: ${MODELROUTER_BUILD_DATE:-unknown}
+    image: modelrouter:local
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    env_file:
+      - .env
+    environment:
+      MODELROUTER_BIND: 0.0.0.0:38082
+      MODELROUTER_ENV_FILE: /config/.env
+      MODELROUTER_STATE_DIR: /data
+      MODELROUTER_CONFIG: /config/config.toml
+      MODELROUTER_DATABASE_URL: ${MODELROUTER_DATABASE_URL:-postgres://${MODELROUTER_POSTGRES_USER:-modelrouter}:${MODELROUTER_POSTGRES_PASSWORD:?set MODELROUTER_POSTGRES_PASSWORD in .env}@postgres:5432/${MODELROUTER_POSTGRES_DB:-modelrouter}}
+      MODELROUTER_TRUSTED_PROXIES: ${MODELROUTER_TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12}
+      MODELROUTER_ALLOWED_ORIGINS: ${MODELROUTER_ALLOWED_ORIGINS:-}
+      RUST_LOG: ${RUST_LOG:-model_port=info,tower_http=info}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${MODELROUTER_API_PUBLISH:-127.0.0.1:38082}:38082"
+    volumes:
+      - modelrouter-data:/data
+      - type: bind
+        source: ${MODELROUTER_COMPOSE_ENV_FILE:-./.env}
+        target: /config/.env
+        read_only: true
+      # Optional file-based provider config:
+      - ./config.toml:/config/config.toml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: ${MODELROUTER_LOG_MAX_SIZE:-10m}
+        max-file: "${MODELROUTER_LOG_MAX_FILES:-5}"
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+      args:
+        MODELROUTER_VERSION: ${MODELROUTER_VERSION:-0.1.0}
+        MODELROUTER_SOURCE_REVISION: ${MODELROUTER_SOURCE_REVISION:-unknown}
+        MODELROUTER_SOURCE_STATE: ${MODELROUTER_SOURCE_STATE:-unknown}
+        MODELROUTER_BUILD_DATE: ${MODELROUTER_BUILD_DATE:-unknown}
+    image: modelrouter-dashboard:local
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    depends_on:
+      modelrouter:
+        condition: service_healthy
+    ports:
+      - "${MODELROUTER_DASHBOARD_PUBLISH:-127.0.0.1:33002}:8080"
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: 5
+
+volumes:
+  modelrouter-data:
+  modelrouter-postgres-18:
+
+networks:
+  default:
+    name: modelrouter_default
+    external: true
