@@ -1,3 +1,4 @@
+// 为 API/LLM 服务实现一个额度统计系统：根据请求消耗计算 quota 增量，并按照 UTC 日、周、月周期计算额度窗口，用于限流、计费和使用量管理。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UsageEstimate {
     pub input_tokens: u64,

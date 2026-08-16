@@ -232,7 +232,7 @@ from pathlib import Path
 ) = sys.argv[1:]
 manifest = {
     "schemaVersion": 2,
-    "service": "model-port",
+    "service": "model-router",
     "generatedAt": generated_at,
     "containsSecrets": False,
     "scope": ["postgresql", "deployment-provenance"],

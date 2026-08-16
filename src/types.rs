@@ -582,7 +582,7 @@ mod tests {
                         "tool_use_id": "toolu_read_manifest",
                         "content": [{
                             "type": "text",
-                            "text": "name = \"model-port\""
+                            "text": "name = \"model-router\""
                         }]
                     }]
                 }
@@ -616,7 +616,7 @@ mod tests {
         assert_eq!(arguments["path"], "Cargo.toml");
         assert_eq!(body["messages"][2]["role"], "tool");
         assert_eq!(body["messages"][2]["tool_call_id"], "toolu_read_manifest");
-        assert_eq!(body["messages"][2]["content"], "name = \"model-port\"");
+        assert_eq!(body["messages"][2]["content"], "name = \"model-router\"");
     }
 
     #[test]

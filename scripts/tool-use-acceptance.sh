@@ -264,7 +264,7 @@ tool_result_request() {
           content: [{
             type: "tool_result",
             tool_use_id: "toolu_acceptance_read",
-            content: [{ type: "text", text: "name = \"model-port\"" }]
+            content: [{ type: "text", text: "name = \"model-router\"" }]
           }]
         },
         {

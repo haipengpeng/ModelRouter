@@ -15,7 +15,7 @@ pub(super) async fn livez(State(state): State<AppState>) -> Json<serde_json::Val
     state.metrics.record_route("livez", true, started.elapsed());
     Json(json!({
         "status": "ok",
-        "service": "model-port",
+        "service": "model-router",
         "build": crate::version::json(),
     }))
 }
@@ -76,7 +76,7 @@ pub(super) async fn health(
     } else {
         Json(json!({
             "status": "ok",
-            "service": "model-port",
+            "service": "model-router",
             "build": crate::version::json(),
         }))
     }
@@ -88,7 +88,7 @@ fn detailed_health_body(state: &AppState) -> serde_json::Value {
 
     json!({
         "status": "ok",
-        "service": "model-port",
+        "service": "model-router",
         "build": crate::version::json(),
         "providers": config.provider_order,
         "storage": {

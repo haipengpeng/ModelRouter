@@ -1428,7 +1428,7 @@ async fn admin_backup(
     let (audit_events, audit_total) = state.ledger.audit_events(1_000).await?;
     Ok(Json(json!({
         "schemaVersion": 2,
-        "service": "model-port",
+        "service": "model-router",
         "build": crate::version::json(),
         "generatedAt": now_millis_string(),
         "containsSecrets": false,

@@ -3,7 +3,7 @@ use std::process::{Command, Output};
 const DATABASE_URL: &str = "postgres://modelrouter:test-secret@db.example:5432/modelrouter";
 
 fn run_config_validate(extra_env: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_model-port"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_model-router"));
     command
         .args(["config", "validate"])
         .env_clear()
@@ -27,11 +27,11 @@ fn run_config_validate(extra_env: &[(&str, &str)]) -> Output {
         command.env(name, value);
     }
 
-    command.output().expect("run model-port config validate")
+    command.output().expect("run model-router config validate")
 }
 
 fn run_env_default_config_validate(extra_env: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_model-port"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_model-router"));
     command
         .args(["config", "validate"])
         .env_clear()
@@ -55,7 +55,7 @@ fn run_env_default_config_validate(extra_env: &[(&str, &str)]) -> Output {
         command.env(name, value);
     }
 
-    command.output().expect("run model-port config validate")
+    command.output().expect("run model-router config validate")
 }
 
 fn output_text(output: &Output) -> String {

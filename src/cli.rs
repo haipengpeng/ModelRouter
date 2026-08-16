@@ -71,7 +71,7 @@ fn parse_command(args: &[String]) -> Result<Command, AppError> {
             Ok(Command::RestoreBackup(path.clone()))
         }
         _ => Err(AppError::InvalidRequest(format!(
-            "unknown command `{}`; run `model-port --help`",
+            "unknown command `{}`; run `model-router --help`",
             args.join(" ")
         ))),
     }
@@ -139,7 +139,7 @@ fn export_backup(path: &str) -> Result<(), AppError> {
     let control_store = JsonStore::open("control")?;
     let backup = LocalBackupFile {
         schema_version: 1,
-        service: "model-port".to_owned(),
+        service: "model-router".to_owned(),
         generated_at: now_millis().to_string(),
         contains_secrets: true,
         auth_store_path: auth_store.location(),
@@ -200,7 +200,7 @@ fn restore_backup(path: &str) -> Result<(), AppError> {
 fn load_backup(path: &str) -> Result<LocalBackupFile, AppError> {
     let raw = fs::read_to_string(path)?;
     let backup: LocalBackupFile = serde_json::from_str(&raw)?;
-    if backup.schema_version != 1 || backup.service != "model-port" {
+    if backup.schema_version != 1 || backup.service != "model-router" {
         return Err(AppError::InvalidRequest(
             "not a supported ModelRouter backup".to_owned(),
         ));
@@ -252,7 +252,7 @@ fn now_millis() -> u64 {
 
 fn print_usage() {
     println!(
-        "Usage:\n  model-port\n  model-port --version\n  model-port config validate\n  model-port backup export <path>\n  model-port backup validate <path>\n  model-port backup restore <path> --yes\n\nCommands:\n  --version                Print release and source-build identity\n  config validate          Load and validate configuration without starting the server\n  backup export <path>     Export auth/control definitions with hashed auth material\n  backup validate <path>   Validate a logical auth/control backup file\n  backup restore <path> --yes\n                           Restore auth/control definitions after saving current values"
+        "Usage:\n  model-router\n  model-router --version\n  model-router config validate\n  model-router backup export <path>\n  model-router backup validate <path>\n  model-router backup restore <path> --yes\n\nCommands:\n  --version                Print release and source-build identity\n  config validate          Load and validate configuration without starting the server\n  backup export <path>     Export auth/control definitions with hashed auth material\n  backup validate <path>   Validate a logical auth/control backup file\n  backup restore <path> --yes\n                           Restore auth/control definitions after saving current values"
     );
 }
 

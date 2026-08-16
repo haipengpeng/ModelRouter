@@ -1,3 +1,4 @@
+// 版本日志
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REVISION: &str = match option_env!("MODELROUTER_BUILD_REVISION") {
     Some(value) => value,
@@ -9,7 +10,7 @@ pub const SOURCE_STATE: &str = match option_env!("MODELROUTER_BUILD_SOURCE_STATE
 };
 
 pub fn display() -> String {
-    format!("model-port {VERSION} (revision {REVISION}, source {SOURCE_STATE})")
+    format!("model-router {VERSION} (revision {REVISION}, source {SOURCE_STATE})")
 }
 
 pub fn json() -> serde_json::Value {

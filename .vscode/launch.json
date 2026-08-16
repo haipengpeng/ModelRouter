@@ -1,0 +1,116 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "🚀 Run Backend",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/target/release/model-router",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "envFile": "${workspaceFolder}/.env",
+            "sourceLanguages": ["rust"],
+            "preLaunchTask": "rust: cargo build (release)",
+            "console": "integratedTerminal",
+            "env": {
+                "RUST_LOG": "debug"
+            }
+        },
+        {
+            "name": "🐛 Debug Backend",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/target/debug/model-router",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "envFile": "${workspaceFolder}/.env",
+            "sourceLanguages": ["rust"],
+            "stopOnEntry": false,
+            "console": "integratedTerminal",
+            "preLaunchTask": "rust: cargo build",
+            "env": {
+                "RUST_LOG": "debug"
+            }
+        },
+        {
+            "name": "🧪 Test All",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--lib"
+                ]
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "envFile": "${workspaceFolder}/.env",
+            "sourceLanguages": ["rust"],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "🧪 Debug Unit Tests",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--lib",
+                    "--"
+                ]
+            },
+            "args": ["--nocapture"],
+            "cwd": "${workspaceFolder}",
+            "envFile": "${workspaceFolder}/.env",
+            "sourceLanguages": ["rust"],
+            "console": "integratedTerminal",
+            "stopOnEntry": false
+        },
+        {
+            "name": "🧪 Test Executable",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--bin=model-router"
+                ]
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "envFile": "${workspaceFolder}/.env",
+            "sourceLanguages": ["rust"],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "🧪 Test: config_validate",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--test=config_validate"
+                ]
+            },
+            "cwd": "${workspaceFolder}",
+            "envFile": "${workspaceFolder}/.env",
+            "sourceLanguages": ["rust"],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "🧪 Test: migration_preserves_history",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--test=migration_preserves_history"
+                ]
+            },
+            "cwd": "${workspaceFolder}",
+            "envFile": "${workspaceFolder}/.env",
+            "sourceLanguages": ["rust"],
+            "console": "integratedTerminal"
+        }
+    ]
+}

@@ -70,7 +70,7 @@ impl HttpTransport {
             DEFAULT_MAX_SSE_STREAM_BYTES,
         );
         let user_agent = env::var("MODELROUTER_HTTP_USER_AGENT")
-            .unwrap_or_else(|_| format!("model-port/{}", env!("CARGO_PKG_VERSION")));
+            .unwrap_or_else(|_| format!("model-router/{}", env!("CARGO_PKG_VERSION")));
 
         let client = Client::builder()
             .connect_timeout(connect_timeout)

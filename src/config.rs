@@ -1301,7 +1301,7 @@ impl RuntimeConfig {
 
         if error_count > 0 {
             return Err(AppError::Config(format!(
-                "configuration reload rejected with {error_count} error(s); run `model-port config validate` for details"
+                "configuration reload rejected with {error_count} error(s); run `model-router config validate` for details"
             )));
         }
 

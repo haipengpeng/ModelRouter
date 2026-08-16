@@ -399,7 +399,7 @@ check_static_config() {
   if [[ -n "$modelrouter_container" ]]; then
     validate_command=(
       docker compose -f "$ROOT_DIR/docker-compose.yml"
-      exec -T modelrouter model-port config validate
+      exec -T modelrouter model-router config validate
     )
   else
     validate_command=("$SCRIPT_DIR/config-validate.sh")

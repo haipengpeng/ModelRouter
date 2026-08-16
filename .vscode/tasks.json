@@ -1,0 +1,133 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "rust: cargo build",
+			"type": "cargo",
+			"command": "build",
+			"args": [],
+			"problemMatcher": [
+				"$rustc"
+			],
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			}
+		},
+		{
+			"label": "rust: cargo build (release)",
+			"type": "cargo",
+			"command": "build",
+			"args": [
+				"--release"
+			],
+			"problemMatcher": [
+				"$rustc"
+			],
+			"group": "build"
+		},
+		{
+			"label": "rust: cargo check",
+			"type": "cargo",
+			"command": "check",
+			"args": [],
+			"problemMatcher": [
+				"$rustc"
+			],
+			"group": "build"
+		},
+		{
+			"label": "rust: cargo run",
+			"type": "shell",
+			"command": "set -a && source .env && set +a && cargo run 2>&1 | tee backend.log",
+			"options": {
+				"cwd": "${workspaceFolder}",
+				"shell": {
+					"executable": "/bin/bash",
+					"args": [
+						"-c"
+					]
+				}
+			},
+			"problemMatcher": [
+				"$rustc"
+			],
+			"group": {
+				"kind": "build",
+				"isDefault": false
+			},
+			"isBackground": false,
+			"presentation": {
+				"echo": true,
+				"reveal": "always",
+				"focus": true,
+				"panel": "shared"
+			}
+		},
+		{
+			"label": "rust: cargo run (release)",
+			"type": "shell",
+			"command": "set -a && source .env && set +a && cargo run --release",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [
+				"$rustc"
+			],
+			"group": "build"
+		},
+		{
+			"label": "rust: cargo test",
+			"type": "shell",
+			"command": "set -a && source .env && set +a && cargo test",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [
+				"$rustc"
+			],
+			"group": "test"
+		},
+		{
+			"label": "rust: cargo test (nocapture)",
+			"type": "shell",
+			"command": "set -a && source .env && set +a && cargo test -- --nocapture",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [
+				"$rustc"
+			],
+			"group": "test"
+		},
+		{
+			"label": "rust: cargo fmt",
+			"type": "cargo",
+			"command": "fmt",
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "rust: cargo clippy",
+			"type": "cargo",
+			"command": "clippy",
+			"args": [
+				"--all-targets",
+				"--",
+				"-D",
+				"warnings"
+			],
+			"problemMatcher": [
+				"$rustc"
+			],
+			"group": "build"
+		},
+		{
+			"label": "rust: cargo clean",
+			"type": "cargo",
+			"command": "clean",
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

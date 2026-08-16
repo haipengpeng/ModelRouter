@@ -1356,7 +1356,7 @@ mod tests {
                         }
                     }]
                 },
-                { "role": "tool", "tool_call_id": "call_1", "content": "model-port" }
+                { "role": "tool", "tool_call_id": "call_1", "content": "model-router" }
             ],
             "tools": [{
                 "type": "function",

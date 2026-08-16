@@ -7,9 +7,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=/etc/modelrouter/modelrouter.env
-Environment=RUST_LOG=model_port=info,tower_http=info
+Environment=RUST_LOG=model_router=info,tower_http=info
 Environment=MODELROUTER_STATE_DIR=/var/lib/modelrouter
-ExecStart=/usr/local/bin/model-port
+ExecStart=/usr/local/bin/model-router
 WorkingDirectory=/var/lib/modelrouter
 Restart=always
 RestartSec=3

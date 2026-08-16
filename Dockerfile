@@ -29,7 +29,7 @@ RUN useradd --system --home /nonexistent --shell /usr/sbin/nologin modelrouter
 RUN mkdir -p /data /config \
   && chown -R modelrouter:modelrouter /data /config
 
-COPY --from=builder /app/target/release/model-port /usr/local/bin/model-port
+COPY --from=builder /app/target/release/model-router /usr/local/bin/model-router
 
 # Keep source metadata after dependency and binary layers so a new commit label
 # does not invalidate the slow apt or Rust build cache.
@@ -51,11 +51,11 @@ USER modelrouter
 ENV MODELROUTER_BIND=0.0.0.0:38082
 ENV MODELROUTER_STATE_DIR=/data
 ENV MODELROUTER_CONFIG=/config/config.toml
-ENV RUST_LOG=model_port=info,tower_http=info
+ENV RUST_LOG=model_router=info,tower_http=info
 
 EXPOSE 38082
 VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD curl -fsS http://127.0.0.1:38082/livez >/dev/null || exit 1
 
-ENTRYPOINT ["/usr/local/bin/model-port"]
+ENTRYPOINT ["/usr/local/bin/model-router"]

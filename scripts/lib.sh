@@ -4,10 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${MODELROUTER_ENV_FILE:-$ROOT_DIR/.env}"
 RUNTIME_DIR="${MODELROUTER_RUNTIME_DIR:-$ROOT_DIR/.modelrouter}"
-PID_FILE="${MODELROUTER_PID_FILE:-$RUNTIME_DIR/model-port.pid}"
-LOG_FILE="${MODELROUTER_LOG_FILE:-$RUNTIME_DIR/model-port.log}"
-RELEASE_BIN="$ROOT_DIR/target/release/model-port"
-DEBUG_BIN="$ROOT_DIR/target/debug/model-port"
+PID_FILE="${MODELROUTER_PID_FILE:-$RUNTIME_DIR/model-router.pid}"
+LOG_FILE="${MODELROUTER_LOG_FILE:-$RUNTIME_DIR/model-router.log}"
+RELEASE_BIN="$ROOT_DIR/target/release/model-router"
+DEBUG_BIN="$ROOT_DIR/target/debug/model-router"
 
 log() {
   printf '[modelrouter] %s\n' "$*"
@@ -60,7 +60,7 @@ pid_from_file() {
 
 project_pids() {
   ps -eo pid=,comm=,args= | awk -v root="$ROOT_DIR" '
-    $2 == "model-port" && (index($0, root "/target/debug/model-port") || index($0, root "/target/release/model-port") || index($0, "./target/debug/model-port") || index($0, "./target/release/model-port")) {
+    $2 == "model-router" && (index($0, root "/target/debug/model-router") || index($0, root "/target/release/model-router") || index($0, "./target/debug/model-router") || index($0, "./target/release/model-router")) {
       print $1
     }
   '

@@ -192,7 +192,7 @@ validate_env_example() {
       MODELROUTER_CONFIG="$CHECK_TMP_DIR/no-config.toml" \
       MODELROUTER_ENV_FILE="$sanitized_file" \
       MODELROUTER_DATABASE_URL="postgres://modelrouter:ci-validation@db.example:5432/modelrouter" \
-      "$ROOT_DIR/target/debug/model-port" config validate
+      "$ROOT_DIR/target/debug/model-router" config validate
 }
 
 write_config_validation_env() {
@@ -228,7 +228,7 @@ validate_config_examples() {
   mkdir -p "$CHECK_TMP_DIR/home"
 
   run_check "building the configuration validator" \
-    cargo build --locked --quiet --bin model-port
+    cargo build --locked --quiet --bin model-router
 
   for env_example in "${env_examples[@]}"; do
     if [[ ! -f "$env_example" ]]; then
@@ -250,7 +250,7 @@ validate_config_examples() {
         MODELROUTER_CONFIG="$config_example" \
         MODELROUTER_ENV_FILE="$config_env_file" \
         MODELROUTER_DATABASE_URL="postgres://modelrouter:ci-validation@db.example:5432/modelrouter" \
-        "$ROOT_DIR/target/debug/model-port" config validate
+        "$ROOT_DIR/target/debug/model-router" config validate
   done
 }
 

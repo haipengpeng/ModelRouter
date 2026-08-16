@@ -1,0 +1,3 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running `target/debug/model-router`
+[2m2026-08-16T09:43:34.028939Z[0m [32m INFO[0m [2mmodel_router::server[0m[2m:[0m ModelRouter listening [3mbind_addr[0m[2m=[0m127.0.0.1:17878 [3mversion[0m[2m=[0m"0.1.0" [3mrevision[0m[2m=[0m"unknown" [3msource_state[0m[2m=[0m"unknown"
