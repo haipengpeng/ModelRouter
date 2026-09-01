@@ -1,3 +1,4 @@
+// 这段 Rust 代码主要用于 管理后台或 API 接口中，组装和返回“AI 模型服务商（Provider）”的详细配置、状态及模型资产清单。它是前面提到的 model-router 服务的一部分，负责将内存中的配置和动态控制状态聚合成结构化的 JSON 数据。
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};

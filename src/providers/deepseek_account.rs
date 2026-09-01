@@ -1,3 +1,4 @@
+// 查询和验证 DeepSeek 官方 API 账号的余额（Balance）信息
 use serde::{Deserialize, Serialize};
 
 use crate::{

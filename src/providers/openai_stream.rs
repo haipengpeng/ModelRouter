@@ -1,3 +1,4 @@
+// 这段代码是用 Rust 编写的一个协议转换适配器（Protocol Adapter），主要用于将 OpenAI 格式的 API 响应转换成 Anthropic (Claude) 格式的流式（Streaming）响应。
 use std::collections::{BTreeMap, HashSet};
 
 use async_stream::try_stream;

@@ -1,6 +1,8 @@
 # ModelRouter - Rust 项目架构文档
 
 ## 项目概述
+Anthropic 和 OpenAI 两大协议
+
 
 **ModelRouter** 是一个自托管的多协议模型网关，支持 Anthropic Claude 和 OpenAI 兼容的 LLM 工作流。它提供统一的 API 接口、企业级认证、成本控制、使用跟踪和智能路由等功能。
 

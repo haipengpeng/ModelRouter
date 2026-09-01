@@ -1,3 +1,4 @@
+// 如何向外部（如管理控制台、前端 Dashboard 或监控 API）安全地展示系统状态”。它通过定义一系列 Trait（接口）和转换函数，将系统内部的底层数据结构转换为可被前端或 API 消费的 JSON 格式或公共结构体。
 use std::{collections::BTreeMap, env};
 
 use serde_json::{Value, json};

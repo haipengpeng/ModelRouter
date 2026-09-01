@@ -1,3 +1,4 @@
+// Axum Web 框架编写的一组健康检查与监控指标（Metrics）接口。它们通常用于 Kubernetes 等容器编排平台中，用于监控服务的运行状态。
 use axum::{
     Json,
     extract::State,

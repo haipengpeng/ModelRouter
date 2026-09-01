@@ -1,3 +1,4 @@
+// 这段 Rust 代码主要用于 model-router 的系统管理与配置视图组装。它是后台管理 API 的一部分，负责将系统的别名映射（Aliases）、服务配置与限流参数（Settings）、**运行时端点（Runtime Endpoints）以及初始化检查项（Setup Checks）**聚合成结构化的 JSON 数据，供前端控制台或健康诊断使用。
 use std::net::IpAddr;
 
 use serde_json::{Value, json};

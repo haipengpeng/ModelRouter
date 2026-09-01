@@ -1,3 +1,5 @@
+// 用户发送一段消息 → 代码把请求转发给上游大模型服务 → 上游返回 token 数 → 代码提取 input_tokens 并返回。
+
 use axum::{Json, http::HeaderMap};
 use serde_json::{Value, json};
 

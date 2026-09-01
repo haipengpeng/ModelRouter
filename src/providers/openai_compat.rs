@@ -1,3 +1,4 @@
+// 如何把请求发给 OpenAI 或兼容 OpenAI 格式的后端服务（比如 vLLM, llama.cpp, DeepSeek, xAI 等）
 use axum::{
     Json,
     http::HeaderMap,

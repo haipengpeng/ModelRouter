@@ -1,3 +1,4 @@
+// AI 网关（AI Gateway）或聚合层的供应商管理后台。它允许管理员配置接入哪些大模型厂商（如 OpenAI、Anthropic、DeepSeek 等）、管理这些厂商的模型列表、API 凭证（账号/密钥）、工具调用能力以及计费策略等。
 use axum::{
     Json,
     extract::{Path, Query, State},

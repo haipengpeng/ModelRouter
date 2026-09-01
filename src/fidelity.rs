@@ -1,3 +1,6 @@
+// 这段新增的 Rust 代码主要用于实现 Anthropic 请求向 OpenAI 兼容格式转换时的保真度审计与校验（即 validate_anthropic_to_openai_fidelity）。
+
+// 当把客户端的 Anthropic 格式请求转发给 OpenAI 兼容的模型或提供商时，某些 Anthropic 专有的字段、结构或复杂内容块（如非文本块、特定的元数据、多媒体工具返回结果等）可能无法被完美保留或转换。这段代码通过静态审计来发现这些不兼容项，并在无法保持高保真度时主动拒绝请求。
 use serde_json::Value;
 
 use crate::{error::AppError, types::AnthropicRequest};

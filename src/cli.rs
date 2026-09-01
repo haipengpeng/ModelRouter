@@ -1,3 +1,4 @@
+// 这段 Rust 代码是 model-router 服务的命令行界面（CLI）与运维管理模块。它负责解析用户的命令行参数，并提供配置校验、系统版本查看、以及企业级的**数据备份（Export）、备份校验（Validate）与恢复（Restore）**功能。
 use std::{fs, path::Path};
 
 use serde::{Deserialize, Serialize};

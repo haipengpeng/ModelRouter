@@ -1,3 +1,4 @@
+// 这段 Rust 代码是 model-router 服务中的认证与会话管理存储后端（AuthStore）。它负责管理员及普通用户的账号管理、密码哈希、基于 Cookie/Header 的会话跟踪、防止暴力破解的登录锁定机制，以及统一身份认证（OIDC / Federated Login）的对接。
 #[cfg(test)]
 use std::path::PathBuf;
 use std::{

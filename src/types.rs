@@ -1,3 +1,6 @@
+// ModelRouter 的协议兼容核心：把 Anthropic Claude API 请求转换成 OpenAI 格式发送给后端模型，再把 OpenAI 响应转换回 Anthropic 格式返回，同时处理 tools、tool calling、token、SSE 流式响应和错误映射。
+// 它本质上就是一个 LLM API Gateway 的协议转换层（LLM Protocol Adapter）
+
 use axum::response::sse::Event;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

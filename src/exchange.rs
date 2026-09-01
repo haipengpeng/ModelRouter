@@ -1,3 +1,4 @@
+// 这段 Rust 代码是一个大语言模型（LLM）代理或网关服务中的请求转换与适配模块。它的核心作用是在 Anthropic（Claude 系列） 和 OpenAI（ChatGPT 兼容接口） 两种不同的 API 协议之间进行双向转换、校验和统一抽象。
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};

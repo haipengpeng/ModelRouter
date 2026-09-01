@@ -1,3 +1,4 @@
+// 接收客户端发来的 AI 请求（支持 OpenAI 和 Anthropic 格式），然后根据预设的策略、配额、计费规则和智能路由算法，将请求分发给后端真实的 AI 模型（如 OpenAI、DeepSeek、Claude、本地大模型等），最后将结果或流式数据返回给客户端。
 use std::{
     collections::{BTreeSet, VecDeque},
     net::SocketAddr,

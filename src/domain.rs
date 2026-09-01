@@ -1,3 +1,4 @@
+// 这段 Rust 代码定义了服务器应用程序中的核心标识符（Identifiers）、多租户作用域（Tenant Scope）、客户端协议以及请求上下文（Request Context）。它为整个系统提供了强类型安全和清晰的请求链路追踪结构。
 use std::fmt;
 
 use uuid::Uuid;

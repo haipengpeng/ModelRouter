@@ -1,3 +1,4 @@
+// 它主要负责接收前端传来的日志查询条件、进行严格的参数校验、执行数据库查询（或内存过滤与分页），并计算相关的性能指标（如百分位数、RPM、TPM 等）。
 use std::{cmp::Reverse, collections::BTreeMap};
 
 use serde::Deserialize;

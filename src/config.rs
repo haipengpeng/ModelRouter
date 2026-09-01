@@ -1,3 +1,4 @@
+// 这段 Rust 代码是 model-router 服务的核心配置管理模块（AppConfig & RuntimeConfig）。它负责处理 TOML 配置文件、环境变量加载、提供商（Provider）参数与安全策略校验、模型别名解析（Aliases），以及**智能路由（Smart Routing）**和各种运行期 guardrail（守卫线）规则。
 use std::{
     collections::{BTreeSet, HashMap},
     env, fmt, fs,

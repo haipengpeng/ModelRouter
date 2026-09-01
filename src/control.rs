@@ -1,3 +1,16 @@
+// 管理和持久化系统的配置与安全状态
+// 核心数据管理（Control Store）：
+//     维护网关的全局配置，包括团队（Teams）、API 密钥（API Keys）、配额限制（Quotas）、**路由配置（Route Config）**等。
+//     管理各大模型供应商（Providers）的动态覆盖、健康状态、凭据池（Credentials Pool）以及凭据轮换与冷却机制。
+// 身份认证与访问控制（Authentication & Policy Enforcement）：
+//     提供基于 x-api-key 或 Authorization: Bearer 报头的客户端身份验证（authenticate_headers）。
+//     实现了严格的安全策略与配额检查，包括 IP 地址访问白名单、模型黑白名单、供应商权限、服务账号（Service Account）生命周期与有效期限校验。
+// 高可用与一致性保障（Persistence & Rollback）：
+//     支持基于 JSON 文件的持久化存储（通过 JsonStore），并利用版本号（Revision/CAS）进行并发控制。
+//     具备事务回滚机制：当控制平面的写入操作（如更新配置、删除团队、修改密钥）由于底层存储故障失败时，内存中的状态会自动回退，防止内存与持久化数据不一致。
+// 供应商健康监控与故障转移（Provider Health & Failover）：
+//     记录供应商和具体凭据的请求成功/失败率、连续失败次数。
+//     根据错误类型（如余额不足 402、限流 429、服务端错误等）自动触发冷却时间（Cooldown）或凭据轮换（Credential Rotation）。
 #[cfg(test)]
 use std::path::PathBuf;
 use std::{

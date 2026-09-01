@@ -1,3 +1,5 @@
+// 管理 API Key（API 密钥），包含了 API Key 的增删改查（CRUD）、权限控制、用量统计以及操作审计日志
+
 use axum::{
     Json,
     extract::{Path, State},

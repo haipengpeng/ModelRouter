@@ -1,3 +1,4 @@
+// 这段代码是一个用 Rust 编写的数据库配置与连接管理模块（通常用于后端服务，如这里的 modelrouter）。它基于 sqlx 库，主要负责从环境变量中读取、解析、验证 PostgreSQL 数据库的连接配置，并建立连接池。
 use std::{env, str::FromStr, time::Duration};
 
 use sqlx::{

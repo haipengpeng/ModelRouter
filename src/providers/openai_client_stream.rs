@@ -1,3 +1,6 @@
+// 不同厂商（OpenAI 与 Anthropic）之间 Server-Sent Events (SSE) 流式返回格式的互相转换、监控与伪装。
+
+// 如果说上一段代码负责的是“HTTP 层面”的转发，那么这段代码就是“协议数据包层面”的核心解码与编码器。它抹平了 OpenAI 和 Anthropic 在流式输出上的巨大差异，确保了无论后端接的是哪家的大模型，客户端用标准的 OpenAI SDK 都能无缝对接、流畅接收打字机效果，并且能做到精确的 Token 计费和工具调用（Function Calling）支持。
 use std::collections::BTreeMap;
 
 use async_stream::try_stream;

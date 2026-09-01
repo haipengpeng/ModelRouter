@@ -1,3 +1,4 @@
+// 它负责检查大模型返回的工具调用是否合法，确保模型只能调用用户声明过的工具，并且工具参数符合 JSON Schema。
 use std::collections::{HashMap, HashSet};
 
 use jsonschema::Validator;

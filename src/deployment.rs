@@ -1,3 +1,4 @@
+// 服务器应用程序的启动环境变量验证模块。它在应用程序正式启动之前，集中校验所有的配置、数据库连接以及安全参数，确保系统在安全且符合预期的状态下运行。
 use crate::{
     AppError, database,
     enterprise_ledger::EnterpriseLedger,

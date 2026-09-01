@@ -1,3 +1,11 @@
+// 流式响应的生命周期管理器，负责管理一次 AI Streaming 请求从开始到结束的全部状态，而不是负责真正的数据传输。
+
+// 生命周期管理：维护 Pending → Completed/Failed 的状态机，并保证第一个终止状态生效。
+// 性能统计：记录开始时间、首次有意义输出（TTFT/First Semantic Latency）、Token Usage 等指标。
+// 响应观测：统计是否产生文本、调用了多少 Tool、停止原因等，并兼容 OpenAI 和 Anthropic 两种响应格式。
+// 结果归类：根据上游状态、网络传输情况或客户端取消操作，生成最终的 StreamTerminalOutcome，并映射为相应的 HTTP 状态码（200、502、504、499）。
+// 日志审计：对错误信息进行分类和脱敏，避免 API Key、Prompt、用户数据或 Tool Payload 等敏感信息写入日志。
+
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},

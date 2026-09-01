@@ -1,3 +1,5 @@
+// 处理大语言模型（LLM）的 API 请求，特别是在 OpenAI 和 Anthropic 两种不同的 API 格式之间进行协议转换、流式处理（SSE）以及账单/用量追踪。
+
 use std::{collections::BTreeMap, pin::Pin};
 
 use async_stream::try_stream;

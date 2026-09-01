@@ -1,3 +1,4 @@
+// 这段 Rust 代码实现了大模型路由系统中的企业级核心账本（Enterprise Ledger）。它同时支持**内存模式（Memory Backend）**与 PostgreSQL 关系型数据库模式，负责全链路的请求追踪、重试尝试（Attempts）、分布式租约管理（Lease & Heartbeat）、预算配额扣减（Budget Reservation/Settlement）、审计日志记录以及多维度的运营数据聚合。
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env,

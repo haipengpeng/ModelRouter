@@ -1,3 +1,5 @@
+// 整个模块将接口分为两大类：用户自服务视图（Self-Service） 和 管理员控制平面（Admin Control Plane），并实现了一个完整的“提交 -> 审批 -> 执行”的变更流控体系。
+
 use axum::{
     Json,
     extract::{Path, State},

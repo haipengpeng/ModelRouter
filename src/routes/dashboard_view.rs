@@ -1,3 +1,4 @@
+// 这段 Rust 代码是后端服务中用于生成 管理后台仪表盘（Dashboard）数据 的核心模块。它主要负责从数据库或账本（Ledger）中读取 API 请求记录、计算统计指标，并以 JSON 格式返回给前端展示。
 use std::collections::BTreeMap;
 
 use serde::Deserialize;

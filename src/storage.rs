@@ -1,3 +1,4 @@
+// 它把 JSON 配置/控制数据保存到 PostgreSQL，通过 revision + Compare-And-Swap 保证并发安全，通过事务保证多状态一致，通过原子文件写保证测试环境安全，并隐藏数据库细节，让上层代码像操作普通 JSON 一样操作持久化状态。
 use std::{
     fs,
     fs::{File, OpenOptions},
