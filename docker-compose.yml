@@ -112,4 +112,4 @@ volumes:
 networks:
   default:
     name: modelrouter_default
-    external: true
+#    external: true

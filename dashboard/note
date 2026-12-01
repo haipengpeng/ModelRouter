@@ -1,0 +1,3 @@
+nohup npm run dev > dev.log 2>&1 &
+ps -ef | grep node
+nohup npm run dev -- --host 0.0.0.0 > dev.log 2>&1 &
