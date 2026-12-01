@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# -e	在多数未被特殊条件处理的命令失败时退出
+# -u	引用未定义变量时报错
+# -o pipefail	管道中任一命令失败时，整个管道返回失败状态
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
+# source 找不到文件提示忽略
 source "$SCRIPT_DIR/lib.sh"
 
 upstream=0
 case "${1:-}" in
+# 如果第一个参数不存在或为空，就使用空字符串
   "")
     ;;
   --upstream)
@@ -16,7 +21,7 @@ case "${1:-}" in
     cat <<'USAGE'
 Usage: scripts/acceptance.sh [--upstream]
 
-Runs a lightweight production acceptance check for personal and small-team deployments.
+Runs a lightweight check.
 Default mode does not call the upstream model provider.
 Use --upstream to also make one real /v1/messages request through the created API key.
 USAGE
@@ -62,6 +67,7 @@ cleanup() {
   fi
   rm -f "${temp_files[@]}"
 }
+# Bash 退出时，自动执行 cleanup 函数。
 trap cleanup EXIT
 
 ok() {
@@ -71,7 +77,7 @@ ok() {
 warn() {
   printf '[warn] %s\n' "$*" >&2
 }
-
+# 所需命令
 require_command() {
   local name="$1"
   if command -v "$name" >/dev/null 2>&1; then
