@@ -72,23 +72,29 @@ export function truncateId(id: string, len = 8): string {
 
 export async function copyToClipboard(text: string): Promise<boolean> {
   try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    // Fallback for older browsers or insecure contexts
-    try {
-      const textarea = document.createElement('textarea')
-      textarea.value = text
-      textarea.style.position = 'fixed'
-      textarea.style.opacity = '0'
-      document.body.appendChild(textarea)
-      textarea.select()
-      document.execCommand('copy')
-      document.body.removeChild(textarea)
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
       return true
-    } catch {
-      return false
     }
+  } catch {
+    // Continue with the legacy fallback when clipboard permissions are denied.
+  }
+
+  if (typeof document === 'undefined' || !document.body) return false
+
+  let textarea: HTMLTextAreaElement | undefined
+  try {
+    textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    textarea?.remove()
   }
 }
 

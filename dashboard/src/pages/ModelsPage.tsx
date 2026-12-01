@@ -43,7 +43,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Switch } from '@/components/ui/switch'
 import { PROVIDER_PROTOCOL_LABELS } from '@/lib/constants'
-import { cn, formatNumber, formatRelativeTime } from '@/lib/utils'
+import { cn, copyToClipboard, formatNumber, formatRelativeTime } from '@/lib/utils'
 import { paginateItems } from '@/lib/pagination'
 import {
   MODEL_FAMILIES,
@@ -328,10 +328,9 @@ export function ModelsPage() {
   )
 
   const copyText = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
+    if (await copyToClipboard(text)) {
       toast.success('已复制到剪贴板')
-    } catch {
+    } else {
       toast.error('复制失败，请手动复制')
     }
   }

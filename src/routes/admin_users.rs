@@ -27,6 +27,7 @@ pub(super) async fn admin_users(
     Ok(Json(json!(users)))
 }
 
+
 pub(super) async fn admin_create_user(
     State(state): State<AppState>,
     headers: HeaderMap,

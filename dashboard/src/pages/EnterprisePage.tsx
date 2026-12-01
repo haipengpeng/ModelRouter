@@ -40,7 +40,7 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { PaginationBar } from '@/components/shared/PaginationBar'
 import { Skeleton } from '@/components/shared/Skeleton'
 import { budgetEventAmountLines } from '@/features/enterprise/budget-events'
-import { cn } from '@/lib/utils'
+import { cn, copyToClipboard } from '@/lib/utils'
 import { DEFAULT_ENTERPRISE_BUDGET_SCOPE } from '@/services/enterprise.service'
 import type {
   EnterpriseAttempt,
@@ -752,8 +752,11 @@ function DetailSection({ title, icon: Icon, children }: { title: string; icon: t
 
 function DetailRow({ label, value, copy = false }: { label: string; value: string; copy?: boolean }) {
   const copyValue = async () => {
-    await navigator.clipboard.writeText(value)
-    toast.success(`${label} 已复制`)
+    if (await copyToClipboard(value)) {
+      toast.success(`${label} 已复制`)
+    } else {
+      toast.error('复制失败，请手动复制')
+    }
   }
   return (
     <div className="grid grid-cols-[110px_minmax(0,1fr)_28px] items-start gap-3 border-b py-2.5 text-sm last:border-b-0">

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ElementType, type ReactNode } from 'r
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { cn, formatLatency } from '@/lib/utils'
+import { cn, copyToClipboard, formatLatency } from '@/lib/utils'
 import {
   ArrowRight,
   BadgeDollarSign,
@@ -34,23 +34,6 @@ import {
   trafficClassLabel,
 } from './log-utils'
 
-// ── Copy-to-clipboard helper ─────────────────────────────────────
-
-async function copyToClipboard(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    ta.select()
-    document.execCommand('copy')
-    document.body.removeChild(ta)
-  }
-}
-
 function CopyButton({ value }: { value: string }) {
   const [copied, setCopied] = useState(false)
   const timeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -63,7 +46,7 @@ function CopyButton({ value }: { value: string }) {
 
   const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation()
-    await copyToClipboard(value)
+    if (!(await copyToClipboard(value))) return
     setCopied(true)
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
     timeoutRef.current = setTimeout(() => setCopied(false), 2000)

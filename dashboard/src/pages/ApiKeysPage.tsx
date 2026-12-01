@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { cn, formatDate, formatNumber } from '@/lib/utils'
+import { cn, copyToClipboard, formatDate, formatNumber } from '@/lib/utils'
 import { paginateItems } from '@/lib/pagination'
 import { useAuthStore } from '@/stores'
 import { apiKeyAccessForRole, apiKeySelfServiceUpdate } from '@/features/api-keys/api-key-access'
@@ -313,10 +313,9 @@ export function ApiKeysPage() {
   }
 
   const copyText = async (text: string, label = '内容') => {
-    try {
-      await navigator.clipboard.writeText(text)
+    if (await copyToClipboard(text)) {
       toast.success(`${label}已复制`)
-    } catch {
+    } else {
       toast.error('复制失败，请手动复制')
     }
   }
