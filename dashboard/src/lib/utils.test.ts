@@ -23,7 +23,7 @@ describe('copyToClipboard', () => {
       configurable: true,
       value: { writeText },
     })
-    const execCommand = vi.fn().mockReturnValue(true)
+    const execCommand = vi.fn().mockImplementation(() => document.activeElement?.tagName === 'TEXTAREA')
     Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand })
 
     await expect(copyToClipboard('secret')).resolves.toBe(true)
@@ -52,6 +52,34 @@ describe('copyToClipboard', () => {
 
     expect(copiedValue).toBe('api-key')
     expect(document.querySelector('textarea')).toBeNull()
+  })
+
+  it('places the fallback textarea inside the active dialog and focuses it', async () => {
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    const button = document.createElement('button')
+    dialog.appendChild(button)
+    document.body.appendChild(dialog)
+    button.focus()
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: undefined,
+    })
+    let copiedInsideDialog = false
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: () => {
+        copiedInsideDialog = dialog.contains(document.activeElement)
+          && document.activeElement?.tagName === 'TEXTAREA'
+        return copiedInsideDialog
+      },
+    })
+
+    await expect(copyToClipboard('dialog-secret')).resolves.toBe(true)
+
+    expect(copiedInsideDialog).toBe(true)
+    expect(document.activeElement).toBe(button)
+    dialog.remove()
   })
 
   it('runs the synchronous fallback before awaiting a rejected Clipboard API call', async () => {

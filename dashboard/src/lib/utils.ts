@@ -94,6 +94,7 @@ function copyWithExecCommand(text: string): boolean {
   const activeElement = document.activeElement instanceof HTMLElement
     ? document.activeElement
     : null
+  const copyContainer = activeElement?.closest<HTMLElement>('[role="dialog"]') || document.body
   let textarea: HTMLTextAreaElement | undefined
   try {
     textarea = document.createElement('textarea')
@@ -101,10 +102,11 @@ function copyWithExecCommand(text: string): boolean {
     textarea.readOnly = true
     textarea.style.position = 'fixed'
     textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
+    copyContainer.appendChild(textarea)
     textarea.focus({ preventScroll: true })
+    if (document.activeElement !== textarea) return false
     textarea.select()
-    return document.execCommand('copy')
+    return document.execCommand('copy') && document.activeElement === textarea
   } catch {
     return false
   } finally {

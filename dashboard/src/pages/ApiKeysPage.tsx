@@ -145,6 +145,18 @@ export function ApiKeysPage() {
   const requestsToday = apiKeys.reduce((sum, key) => sum + (key.requestsToday ?? 0), 0)
   const tokensToday = apiKeys.reduce((sum, key) => sum + (key.tokensToday ?? 0), 0)
   const apiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || window.location.origin).replace(/\/+$/, '')
+  const anthropicConfig = `ANTHROPIC_BASE_URL=${apiBaseUrl}\nANTHROPIC_AUTH_TOKEN=${newKey || ''}\nANTHROPIC_MODEL=YOUR_MODEL`
+  const openAiConfig = `OPENAI_BASE_URL=${apiBaseUrl}/v1\nOPENAI_API_KEY=${newKey || ''}\nOPENAI_MODEL=YOUR_MODEL`
+  const allApiKeyDetails = [
+    'API 密钥',
+    newKey || '',
+    '',
+    'Claude Code / Anthropic SDK',
+    anthropicConfig,
+    '',
+    'OpenAI SDK',
+    openAiConfig,
+  ].join('\n')
   const eligibleUsers = users.filter((user) => user.status === 'active')
   const filtersActive = isApiKeyFilterActive({ search, status, group, allGroupValue: ALL })
   const editExpiresInPast = Boolean(editForm.expiresAt && new Date(editForm.expiresAt).getTime() <= referenceTime)
@@ -689,26 +701,29 @@ export function ApiKeysPage() {
                 <p className="font-semibold">立即复制并安全保存</p>
                 <p className="mt-1">完整密钥只显示这一次。不要通过聊天、邮件或工单发送。</p>
               </div>
-              <Label htmlFor="new-api-key">新 API 密钥</Label>
-              <div className="flex min-w-0 gap-2">
-                <Input id="new-api-key" value={newKey} readOnly className="min-w-0 flex-1 font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
-                <Button variant="outline" size="icon" onClick={() => void copyText(newKey, 'API 密钥')} aria-label="复制新 API 密钥">
+              <Label>新 API 密钥</Label>
+              <div className="flex min-w-0 items-start gap-2 rounded-md border bg-background p-3">
+                <code className="min-w-0 flex-1 break-all font-mono text-xs leading-5">{newKey}</code>
+                <Button variant="outline" size="icon" className="shrink-0" onClick={() => void copyText(newKey, 'API 密钥')} aria-label="复制新 API 密钥">
                   <Copy className="h-4 w-4" />
                 </Button>
               </div>
-              <div className="space-y-3 rounded-md border bg-muted/20 p-3">
+              <Button variant="outline" className="w-full" onClick={() => void copyText(allApiKeyDetails, '全部密钥与配置')}>
+                <Copy className="mr-2 h-4 w-4" />复制全部
+              </Button>
+              <div className="min-w-0 space-y-3 rounded-md border bg-muted/20 p-3">
                 <div>
                   <p className="text-sm font-medium">接入配置</p>
                   <p className="mt-1 text-xs text-muted-foreground">同一把密钥可访问 Anthropic Messages 与 OpenAI Chat Completions；把 YOUR_MODEL 替换为模型列表返回的 ID 或稳定路由别名。</p>
                 </div>
                 <CopySnippet
                   title="Claude Code / Anthropic SDK"
-                  value={`ANTHROPIC_BASE_URL=${apiBaseUrl}\nANTHROPIC_AUTH_TOKEN=${newKey}\nANTHROPIC_MODEL=YOUR_MODEL`}
+                  value={anthropicConfig}
                   onCopy={(value) => void copyText(value, 'Claude Code 配置')}
                 />
                 <CopySnippet
                   title="OpenAI SDK"
-                  value={`OPENAI_BASE_URL=${apiBaseUrl}/v1\nOPENAI_API_KEY=${newKey}\nOPENAI_MODEL=YOUR_MODEL`}
+                  value={openAiConfig}
                   onCopy={(value) => void copyText(value, 'OpenAI SDK 配置')}
                 />
               </div>
@@ -1045,14 +1060,14 @@ function EndpointPill({
 
 function CopySnippet({ title, value, onCopy }: { title: string; value: string; onCopy: (value: string) => void }) {
   return (
-    <div className="overflow-hidden rounded-md border bg-background">
-      <div className="flex items-center justify-between gap-3 border-b px-3 py-2">
-        <p className="text-xs font-medium">{title}</p>
-        <Button type="button" variant="ghost" size="sm" className="h-7" onClick={() => onCopy(value)}>
+    <div className="min-w-0 overflow-hidden rounded-md border bg-background">
+      <div className="flex min-w-0 items-center justify-between gap-2 border-b px-3 py-2">
+        <p className="min-w-0 text-xs font-medium">{title}</p>
+        <Button type="button" variant="ghost" size="sm" className="h-7 shrink-0" onClick={() => onCopy(value)}>
           <Copy className="mr-1.5 h-3.5 w-3.5" />复制配置
         </Button>
       </div>
-      <pre className="overflow-x-auto whitespace-pre p-3 text-[11px] leading-5 text-muted-foreground">{value}</pre>
+      <pre className="whitespace-pre-wrap break-all p-3 text-[11px] leading-5 text-muted-foreground">{value}</pre>
     </div>
   )
 }
