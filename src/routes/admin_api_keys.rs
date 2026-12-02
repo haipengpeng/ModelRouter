@@ -3,7 +3,7 @@
 use axum::{
     Json,
     extract::{Path, State},
-    http::HeaderMap,
+    http::{HeaderMap, HeaderValue, header::CACHE_CONTROL},
 };
 use serde_json::{Value, json};
 
@@ -25,6 +25,23 @@ pub(super) async fn admin_api_keys(
         state.control.list_api_keys()
     };
     Ok(Json(json!(enrich_api_key_usage(&state, keys).await?)))
+}
+
+pub(super) async fn admin_reveal_api_key(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(key_id): Path<String>,
+) -> Result<(HeaderMap, Json<Value>), AppError> {
+    let actor = require_console_user(&state, &headers)?;
+    if actor.role != "admin" && actor.role != "user" {
+        return Err(AppError::Forbidden("API key copy access required".to_owned()));
+    }
+    let key = state
+        .control
+        .reveal_api_key(&key_id, &actor.id, actor.role == "admin")?;
+    let mut response_headers = HeaderMap::new();
+    response_headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok((response_headers, Json(json!({ "key": key }))))
 }
 
 pub(super) async fn admin_user_api_keys(

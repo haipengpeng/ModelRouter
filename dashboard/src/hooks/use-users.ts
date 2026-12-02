@@ -33,6 +33,12 @@ export function useApiKeys() {
   })
 }
 
+export function useRevealApiKey() {
+  return useMutation({
+    mutationFn: (keyId: string) => usersService.revealApiKey(keyId),
+  })
+}
+
 export function useTeams() {
   return useQuery({
     queryKey: queryKeys.teams,

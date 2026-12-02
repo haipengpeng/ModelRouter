@@ -127,6 +127,15 @@ export const usersService = {
   getApiKeys: (): Promise<ApiKey[]> =>
     isMockMode ? mockDelay(mockApiKeyStore) : api.get('/admin/api-keys'),
 
+  revealApiKey: (keyId: string): Promise<string> => {
+    if (isMockMode) {
+      const key = mockApiKeyStore.find((item) => item.id === keyId)?.key
+      if (!key) throw new Error('该密钥无法恢复，请重新创建')
+      return mockDelay(key)
+    }
+    return api.get<{ key: string }>(`/admin/api-keys/${encodeURIComponent(keyId)}/reveal`).then((result) => result.key)
+  },
+
   getTeams: (): Promise<Team[]> =>
     isMockMode ? mockDelay(withTeamCounts(mockTeamStore)) : api.get('/admin/teams'),
 

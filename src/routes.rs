@@ -590,6 +590,10 @@ pub fn router(state: AppState) -> Router {
             get(admin_api_keys::admin_api_keys).post(admin_api_keys::admin_create_api_key),
         )
         .route(
+            "/admin/api-keys/{key_id}/reveal",
+            get(admin_api_keys::admin_reveal_api_key),
+        )
+        .route(
             "/admin/api-keys/{key_id}/disable",
             post(admin_api_keys::admin_revoke_api_key),
         )

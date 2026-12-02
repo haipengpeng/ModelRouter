@@ -1,5 +1,5 @@
 import { useMemo, useState, type ElementType } from 'react'
-import { useApiKeys, useCreateApiKey, useDeleteApiKey, useRevokeApiKey, useTeams, useUpdateApiKey, useUpsertTeam, useUsers } from '@/hooks'
+import { useApiKeys, useCreateApiKey, useDeleteApiKey, useRevealApiKey, useRevokeApiKey, useTeams, useUpdateApiKey, useUpsertTeam, useUsers } from '@/hooks'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -93,6 +93,7 @@ export function ApiKeysPage() {
   const revokeApiKey = useRevokeApiKey()
   const updateApiKey = useUpdateApiKey()
   const deleteApiKey = useDeleteApiKey()
+  const revealApiKey = useRevealApiKey()
 
   const [search, setSearch] = useState('')
   const [referenceTime] = useState(() => Date.now())
@@ -320,6 +321,15 @@ export function ApiKeysPage() {
     }
   }
 
+  const copyStoredApiKey = async (keyId: string, label: string) => {
+    try {
+      const key = await revealApiKey.mutateAsync(keyId)
+      await copyText(key, label)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '无法读取完整密钥，请重新生成')
+    }
+  }
+
   const mutationError = errorMessage(deleteApiKey.error || revokeApiKey.error || updateApiKey.error)
 
   const handleKeysPageChange = (page: number) => {
@@ -533,8 +543,8 @@ export function ApiKeysPage() {
                         variant="ghost"
                         size="icon"
                         className="h-7 w-7"
-                        onClick={() => void copyText(key.keyPreview || key.keyPrefix, '密钥标识')}
-                        aria-label={`复制 ${key.name} 密钥标识`}
+                        onClick={() => void copyStoredApiKey(key.id, 'API 密钥')}
+                        aria-label={`复制 ${key.name} API 密钥`}
                       >
                         <Copy className="h-3.5 w-3.5" />
                       </Button>
@@ -628,7 +638,7 @@ export function ApiKeysPage() {
                     canToggle={(key.status === 'active' && access.canRevoke) || (key.status === 'revoked' && access.canRestore && apiKeyExpiryState(key) !== 'expired')}
                     canDelete={access.canDelete}
                     pending={revokeApiKey.isPending || updateApiKey.isPending || deleteApiKey.isPending}
-                    onCopy={() => void copyText(key.keyPreview || key.keyPrefix, '密钥标识')}
+                    onCopy={() => void copyStoredApiKey(key.id, 'API 密钥')}
                     onEdit={() => openEditDialog(key)}
                     onToggle={() => handleToggleStatus(key)}
                     onDelete={() => requestDeleteKey(key)}
@@ -1200,7 +1210,7 @@ function ApiKeyMobileCard({
       </div>
       <div className="flex items-center gap-2 rounded-md bg-muted/50 p-2">
         <code className="min-w-0 flex-1 truncate text-xs">{apiKey.keyPreview || apiKey.keyPrefix}</code>
-        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onCopy} aria-label={`复制 ${apiKey.name} 密钥标识`}>
+        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onCopy} aria-label={`复制 ${apiKey.name} API 密钥`}>
           <Copy className="h-3.5 w-3.5" />
         </Button>
       </div>

@@ -44,6 +44,12 @@ test.describe('users and API keys', () => {
       },
     })
     expect(createKeyResponse.ok()).toBeTruthy()
+    const createKeyBody = await createKeyResponse.json() as { id: string; key: string }
+    expect(createKeyBody.key).toMatch(/^sk-mp-/)
+    const revealKeyResponse = await page.request.get(`/admin/api-keys/${createKeyBody.id}/reveal`)
+    expect(revealKeyResponse.ok()).toBeTruthy()
+    expect(revealKeyResponse.headers()['cache-control']).toContain('no-store')
+    await expect(revealKeyResponse.json()).resolves.toMatchObject({ key: createKeyBody.key })
 
     await page.goto('/users')
     const userRow = page.getByRole('row').filter({ hasText: username })
@@ -64,6 +70,7 @@ test.describe('users and API keys', () => {
     const keyRow = page.getByRole('row').filter({ hasText: keyName })
     await expect(keyRow).toBeVisible()
     await expect(keyRow).toContainText(username)
+    await expect(keyRow.getByRole('button', { name: `复制 ${keyName} API 密钥` })).toBeVisible()
 
     const apiKeysResponse = await page.request.get('/admin/api-keys')
     expect(apiKeysResponse.ok()).toBeTruthy()

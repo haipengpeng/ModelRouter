@@ -24,7 +24,9 @@ use std::{
 };
 
 use axum::http::HeaderMap;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand_core::{OsRng, RngCore};
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -541,6 +543,8 @@ struct ApiKeyRecord {
     #[serde(default)]
     purpose: Option<String>,
     key_hash: String,
+    #[serde(default)]
+    encrypted_key: Option<String>,
     key_prefix: String,
     key_preview: String,
     group: Option<String>,
@@ -1104,6 +1108,7 @@ impl ControlStore {
                 provider_credential_pool_modes: file.provider_credential_pool_modes,
                 provider_credential_health,
             }),
+            encryption_key: env_api_key_encryption_key()?,
             revision: AtomicU64::new(revision),
             persistence_degraded: AtomicBool::new(false),
         })
@@ -1114,6 +1119,7 @@ impl ControlStore {
         Self {
             store: None,
             inner: Mutex::new(ControlInner::default()),
+            encryption_key: Some([7_u8; 32]),
             revision: AtomicU64::new(0),
             persistence_degraded: AtomicBool::new(false),
         }
@@ -2072,6 +2078,32 @@ impl ControlStore {
         }
     }
 
+    pub fn reveal_api_key(
+        &self,
+        key_id: &str,
+        user_id: &str,
+        is_admin: bool,
+    ) -> Result<String, AppError> {
+        if api_key_copy_disabled() {
+            return Err(AppError::Forbidden("API key copy is disabled".to_owned()));
+        }
+        let inner = self.inner.lock().expect("control lock poisoned");
+        let record = inner.api_keys.get(key_id).ok_or(AppError::NotFound("API key not found".to_owned()))?;
+        if !is_admin && user_id != record.user_id {
+            return Err(AppError::Forbidden("cannot read another user's API key".to_owned()));
+        }
+        if record.status != "active" {
+            return Err(AppError::NotReady("revoked API keys cannot be copied".to_owned()));
+        }
+        let ciphertext = record.encrypted_key.as_deref().ok_or_else(|| {
+            AppError::NotReady("this API key predates encrypted storage; create a replacement key".to_owned())
+        })?;
+        let key = self.encryption_key.as_ref().ok_or_else(|| {
+            AppError::MissingSecret("MODELROUTER_API_KEY_ENCRYPTION_KEY".to_owned())
+        })?;
+        decrypt_api_key(ciphertext, key, key_id)
+    }
+
     pub fn list_api_keys(&self) -> Vec<PublicApiKey> {
         let inner = self.inner.lock().expect("control lock poisoned");
         inner.api_keys.values().map(public_api_key).collect()
@@ -2209,16 +2241,22 @@ impl ControlStore {
             }
         }
         let key = new_api_key();
+        let id = format!("key_{}", Uuid::new_v4().simple());
+        let encryption_key = self.encryption_key.as_ref().ok_or_else(|| {
+            AppError::MissingSecret("MODELROUTER_API_KEY_ENCRYPTION_KEY".to_owned())
+        })?;
+        let encrypted_key = encrypt_api_key(&key, encryption_key, &id)?;
         let mut inner = self.inner.lock().expect("control lock poisoned");
         let (team_id, team_name) = resolve_team_ref(&inner, input.team_id)?;
         let record = ApiKeyRecord {
-            id: format!("key_{}", Uuid::new_v4().simple()),
+            id,
             user_id: user_id.to_owned(),
             username,
             name: name.to_owned(),
             principal_type,
             purpose,
             key_hash: hash_secret(&key),
+            encrypted_key: Some(encrypted_key),
             key_prefix: key.chars().take(12).collect(),
             key_preview: preview_secret(&key),
             group: input.group.filter(|value| !value.trim().is_empty()),
@@ -3098,6 +3136,84 @@ fn env_flag(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn encrypt_api_key(value: &str, key: &[u8; 32], key_id: &str) -> Result<String, AppError> {
+    let unbound = UnboundKey::new(&AES_256_GCM, key)
+        .map_err(|_| AppError::Config("invalid API key encryption key".to_owned()))?;
+    let sealing_key = LessSafeKey::new(unbound);
+    let mut nonce_bytes = [0_u8; 12];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    let mut ciphertext = value.as_bytes().to_vec();
+    sealing_key
+        .seal_in_place_append_tag(nonce, Aad::from(key_id.as_bytes()), &mut ciphertext)
+        .map_err(|_| AppError::Config("could not encrypt API key".to_owned()))?;
+    let mut payload = nonce_bytes.to_vec();
+    payload.extend(ciphertext);
+    Ok(URL_SAFE_NO_PAD.encode(payload))
+}
+
+fn decrypt_api_key(value: &str, key: &[u8; 32], key_id: &str) -> Result<String, AppError> {
+    let mut payload = URL_SAFE_NO_PAD
+        .decode(value)
+        .map_err(|_| AppError::Config("stored API key ciphertext is invalid".to_owned()))?;
+    if payload.len() < 12 + 16 {
+        return Err(AppError::Config(
+            "stored API key ciphertext is invalid".to_owned(),
+        ));
+    }
+    let nonce_bytes: [u8; 12] = payload[..12]
+        .try_into()
+        .map_err(|_| AppError::Config("stored API key ciphertext is invalid".to_owned()))?;
+    let unbound = UnboundKey::new(&AES_256_GCM, key)
+        .map_err(|_| AppError::Config("invalid API key encryption key".to_owned()))?;
+    let opening_key = LessSafeKey::new(unbound);
+    let plaintext = opening_key
+        .open_in_place(
+            Nonce::assume_unique_for_key(nonce_bytes),
+            Aad::from(key_id.as_bytes()),
+            &mut payload[12..],
+        )
+        .map_err(|_| AppError::Config("could not decrypt API key".to_owned()))?;
+    String::from_utf8(plaintext.to_vec())
+        .map_err(|_| AppError::Config("stored API key plaintext is invalid".to_owned()))
+}
+
+fn env_api_key_encryption_key() -> Result<Option<[u8; 32]>, AppError> {
+    let Ok(encoded) = env::var("MODELROUTER_API_KEY_ENCRYPTION_KEY") else {
+        return Ok(None);
+    };
+    decode_api_key_encryption_key(&encoded).map(Some).ok_or_else(|| {
+        AppError::Config("MODELROUTER_API_KEY_ENCRYPTION_KEY must be 64 hexadecimal characters".to_owned())
+    })
+}
+
+fn decode_api_key_encryption_key(value: &str) -> Option<[u8; 32]> {
+    hex_decode(value)?.try_into().ok()
+}
+
+fn api_key_copy_disabled() -> bool {
+    api_key_copy_disabled_value(env::var("MODELROUTER_DISABLE_API_KEY_COPY").ok().as_deref())
+}
+
+fn api_key_copy_disabled_value(value: Option<&str>) -> bool {
+    value.is_some_and(|value| matches!(value, "1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON"))
+}
+
+fn hex_decode(value: &str) -> Option<Vec<u8>> {
+    if value.len() % 2 != 0 {
+        return None;
+    }
+    value.as_bytes().chunks_exact(2).map(|pair| {
+        let digit = |byte: u8| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        };
+        Some(digit(pair[0])? * 16 + digit(pair[1])?)
+    }).collect()
+}
+
 fn new_api_key() -> String {
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
@@ -3152,6 +3268,59 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn api_key_cipher_round_trips_and_rejects_wrong_key() {
+        let key = [7_u8; 32];
+        let encrypted = encrypt_api_key("sk-mp-test-secret", &key, "key-1").unwrap();
+        assert_ne!(encrypted, "sk-mp-test-secret");
+        assert_eq!(decrypt_api_key(&encrypted, &key, "key-1").unwrap(), "sk-mp-test-secret");
+        assert!(decrypt_api_key(&encrypted, &[8_u8; 32], "key-1").is_err());
+        assert!(decrypt_api_key(&encrypted, &key, "key-2").is_err());
+    }
+
+    #[test]
+    fn api_key_cipher_rejects_malformed_payloads() {
+        assert!(decrypt_api_key("not-base64!", &[7_u8; 32], "key-1").is_err());
+        assert!(decrypt_api_key("", &[7_u8; 32], "key-1").is_err());
+    }
+
+    #[test]
+    fn api_key_encryption_key_requires_exactly_32_bytes() {
+        assert_eq!(decode_api_key_encryption_key(&"ab".repeat(32)), Some([0xab; 32]));
+        assert!(decode_api_key_encryption_key("abcd").is_none());
+        assert!(decode_api_key_encryption_key(&"zz".repeat(32)).is_none());
+    }
+
+    #[test]
+    fn api_key_copy_disable_flag_defaults_to_enabled_copy() {
+        assert!(!api_key_copy_disabled_value(None));
+        assert!(api_key_copy_disabled_value(Some("1")));
+        assert!(!api_key_copy_disabled_value(Some("0")));
+    }
+
+    #[test]
+    fn created_api_keys_are_recoverable_only_by_admin_or_owner() {
+        let store = ControlStore::for_tests();
+        let created = store.create_api_key(api_key_input(None)).unwrap();
+        assert_eq!(store.reveal_api_key(&created.public.id, "usr_test", false).unwrap(), created.key);
+        assert!(matches!(
+            store.reveal_api_key(&created.public.id, "usr_other", false),
+            Err(AppError::Forbidden(_))
+        ));
+        assert_eq!(store.reveal_api_key(&created.public.id, "usr_other", true).unwrap(), created.key);
+    }
+
+    #[test]
+    fn legacy_api_keys_without_ciphertext_require_rotation() {
+        let store = ControlStore::for_tests();
+        let created = store.create_api_key(api_key_input(None)).unwrap();
+        store.inner.lock().unwrap().api_keys.get_mut(&created.public.id).unwrap().encrypted_key = None;
+        assert!(matches!(
+            store.reveal_api_key(&created.public.id, "usr_test", false),
+            Err(AppError::NotReady(_))
+        ));
+    }
+
     fn failing_store_path(label: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "modelrouter-{label}-{}-{}",
@@ -3195,6 +3364,12 @@ mod tests {
     fn api_key_tenant_scope_is_admin_bound_and_used_for_requests() {
         let store = ControlStore::for_tests();
         let created = store.create_api_key(api_key_input(None)).unwrap();
+        assert_eq!(store.reveal_api_key(&created.public.id, "usr_test", false).unwrap(), created.key);
+        assert!(matches!(
+            store.reveal_api_key(&created.public.id, "usr_other", false),
+            Err(AppError::Forbidden(_))
+        ));
+        assert_eq!(store.reveal_api_key(&created.public.id, "usr_other", true).unwrap(), created.key);
         let bound = store
             .bind_api_key_scope(
                 &created.public.id,
@@ -3851,6 +4026,7 @@ mod tests {
         let store = ControlStore {
             store: Some(JsonStore::File(path.clone())),
             inner: Mutex::new(seed.inner.lock().unwrap().clone()),
+            encryption_key: Some([7_u8; 32]),
             revision: AtomicU64::new(0),
             persistence_degraded: AtomicBool::new(false),
         };
@@ -3921,6 +4097,7 @@ mod tests {
         let store = ControlStore {
             store: Some(JsonStore::File(path.clone())),
             inner: Mutex::new(ControlInner::default()),
+            encryption_key: Some([7_u8; 32]),
             revision: AtomicU64::new(0),
             persistence_degraded: AtomicBool::new(false),
         };
