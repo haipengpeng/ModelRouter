@@ -677,7 +677,7 @@ export function ApiKeysPage() {
             if (!open) setNewKey(null)
           }}
         >
-          <DialogContent>
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>创建 API 密钥</DialogTitle>
             <DialogDescription>为可用用户签发密钥；访问范围留空时继承系统和项目策略。</DialogDescription>
@@ -690,8 +690,8 @@ export function ApiKeysPage() {
                 <p className="mt-1">完整密钥只显示这一次。不要通过聊天、邮件或工单发送。</p>
               </div>
               <Label htmlFor="new-api-key">新 API 密钥</Label>
-              <div className="flex gap-2">
-                <Input id="new-api-key" value={newKey} readOnly className="font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
+              <div className="flex min-w-0 gap-2">
+                <Input id="new-api-key" value={newKey} readOnly className="min-w-0 flex-1 font-mono text-xs" onFocus={(event) => event.currentTarget.select()} />
                 <Button variant="outline" size="icon" onClick={() => void copyText(newKey, 'API 密钥')} aria-label="复制新 API 密钥">
                   <Copy className="h-4 w-4" />
                 </Button>

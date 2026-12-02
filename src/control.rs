@@ -120,6 +120,7 @@ pub(crate) fn validate_backup_document(value: &serde_json::Value) -> Result<(), 
 pub struct ControlStore {
     store: Option<JsonStore>,
     inner: Mutex<ControlInner>,
+    encryption_key: Option<[u8; 32]>,
     revision: AtomicU64,
     persistence_degraded: AtomicBool,
 }
