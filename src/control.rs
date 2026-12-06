@@ -4254,6 +4254,7 @@ mod tests {
                 state,
             }),
             inner: Mutex::new(ControlInner::default()),
+            encryption_key: Some([7_u8; 32]),
             revision: AtomicU64::new(0),
             persistence_degraded: AtomicBool::new(false),
         };
