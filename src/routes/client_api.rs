@@ -536,6 +536,7 @@ async fn handle_inference(
         identity.user_id.clone(),
         exchange.client_protocol(),
     );
+    let log_tool_arguments = state.control.inference_content_logging().unwrap_or(false);
     let project_policy = state.governance.effective_policy(&request_context.tenant);
     let classification = match request_routing_header(
         &headers,
@@ -817,6 +818,7 @@ async fn handle_inference(
         .into_iter()
         .map(|resolved| (resolved, None))
         .collect::<VecDeque<_>>();
+    let mut active_exchange = exchange.clone();
     let mut provider_id = String::new();
     let mut upstream_model = String::new();
     let mut protocol = String::new();
@@ -828,7 +830,9 @@ async fn handle_inference(
     let mut last_sent = None::<SentAttempt>;
     let mut tool_repair_attempted = false;
     let mut tool_repair_recovered = false;
+    let mut tool_name_correction_attempted = false;
     let mut prior_attempt_usage = UsageEstimate::default();
+    let mut last_finalized_attempt_estimate = None;
     let mut successful_local_lease = None::<LocalLease>;
 
     while let Some((mut attempt, repair)) = attempts.pop_front() {
@@ -837,7 +841,7 @@ async fn handle_inference(
         upstream_model = attempt.model.clone();
         protocol = provider_protocol_value(attempt.provider.protocol).to_owned();
         let repair_template = attempt.clone();
-        let repair_enabled = exchange.is_anthropic_client()
+        let repair_enabled = active_exchange.is_anthropic_client()
             && !stream
             && attempt.provider.protocol == ProviderProtocol::OpenaiCompat
             && attempt.provider.tool_use.repair_invalid_arguments;
@@ -876,7 +880,7 @@ async fn handle_inference(
                 continue;
             }
         };
-        let estimate = estimate_usage(&exchange, &upstream_model, attempt.provider.pricing);
+        let estimate = estimate_usage(&active_exchange, &upstream_model, attempt.provider.pricing);
         let usage_policy = match state.control.check_quotas(
             &identity,
             request_client_ip.as_deref(),
@@ -898,7 +902,7 @@ async fn handle_inference(
             result = Err(err);
             continue;
         }
-        if let Err(err) = validate_inference_attempt(&state, &attempt, &exchange) {
+        if let Err(err) = validate_inference_attempt(&state, &attempt, &active_exchange) {
             result = Err(err);
             continue;
         }
@@ -960,7 +964,7 @@ async fn handle_inference(
         let attempt_result = send_inference_attempt(
             state.clone(),
             attempt,
-            exchange.clone(),
+            active_exchange.clone(),
             &headers,
             stream_lifecycle,
             repair,
@@ -1003,7 +1007,11 @@ async fn handle_inference(
             let rejected_tool_usage = attempt_result
                 .as_ref()
                 .err()
-                .and_then(AppError::tool_argument_usage)
+                .and_then(|error| {
+                    error
+                        .tool_argument_usage()
+                        .or_else(|| error.undeclared_tool_usage())
+                })
                 .map(|usage| {
                     usage_estimate_from_charge(pricing::charge_for_model_with_pricing(
                         &upstream_model,
@@ -1043,10 +1051,125 @@ async fn handle_inference(
             }
         }
         result = attempt_result;
+        if let Some(estimate) = finalized_attempt_estimate {
+            last_finalized_attempt_estimate = Some(estimate);
+        }
         if result.is_ok() {
+            if tool_name_correction_attempted {
+                info!(
+                    request_id = request_context.request_id.as_str(),
+                    attempt_id = attempt_id.as_str(),
+                    provider = provider_id.as_str(),
+                    upstream_model = upstream_model.as_str(),
+                    protocol = protocol.as_str(),
+                    action = "tool_validation_passed",
+                    correction_attempt = true,
+                    "tool correction response passed validation"
+                );
+            }
             tool_repair_recovered = repair.is_some();
             successful_local_lease = attempt_local_lease;
             break;
+        }
+
+        if let Some((calls, allowed_names, usage)) = result.as_ref().err().and_then(|error| {
+            let AppError::UndeclaredToolCall {
+                calls,
+                allowed_names,
+                usage,
+            } = error
+            else {
+                return None;
+            };
+            Some((calls.clone(), allowed_names.clone(), *usage))
+        }) {
+            let action = match tool_correction_decision(tool_name_correction_attempted) {
+                ToolCorrectionDecision::Retry => "retry_with_tool_correction",
+                ToolCorrectionDecision::Block => "blocked_after_tool_correction",
+            };
+            let names = calls
+                .iter()
+                .map(|call| call.name.as_str())
+                .collect::<Vec<_>>();
+            let blocked = tool_correction_decision(tool_name_correction_attempted)
+                == ToolCorrectionDecision::Block;
+            let sensitive_calls = sensitive_tool_log_payload(log_tool_arguments, &calls);
+            if blocked {
+                if let Some(sensitive_calls) = sensitive_calls {
+                    tracing::error!(
+                        request_id = request_context.request_id.as_str(),
+                        attempt_id = attempt_id.as_str(),
+                        provider = provider_id.as_str(),
+                        upstream_model = upstream_model.as_str(),
+                        protocol = protocol.as_str(),
+                        action,
+                        correction_attempt = true,
+                        undeclared_tool_names = ?names,
+                        allowed_tool_names = ?allowed_names,
+                        undeclared_tool_calls = %serde_json::Value::Array(sensitive_calls),
+                        "blocking repeated undeclared tool call"
+                    );
+                } else {
+                    tracing::error!(
+                        request_id = request_context.request_id.as_str(),
+                        attempt_id = attempt_id.as_str(),
+                        provider = provider_id.as_str(),
+                        upstream_model = upstream_model.as_str(),
+                        protocol = protocol.as_str(),
+                        action,
+                        correction_attempt = true,
+                        undeclared_tool_names = ?names,
+                        allowed_tool_names = ?allowed_names,
+                        "blocking repeated undeclared tool call"
+                    );
+                }
+                break;
+            }
+            if let Some(sensitive_calls) = sensitive_calls {
+                tracing::warn!(
+                    request_id = request_context.request_id.as_str(),
+                    attempt_id = attempt_id.as_str(),
+                    provider = provider_id.as_str(),
+                    upstream_model = upstream_model.as_str(),
+                    protocol = protocol.as_str(),
+                    action,
+                    correction_attempt = false,
+                    undeclared_tool_names = ?names,
+                    allowed_tool_names = ?allowed_names,
+                    undeclared_tool_calls = %serde_json::Value::Array(sensitive_calls),
+                    "retrying after undeclared tool call"
+                );
+            } else {
+                tracing::warn!(
+                    request_id = request_context.request_id.as_str(),
+                    attempt_id = attempt_id.as_str(),
+                    provider = provider_id.as_str(),
+                    upstream_model = upstream_model.as_str(),
+                    protocol = protocol.as_str(),
+                    action,
+                    correction_attempt = false,
+                    undeclared_tool_names = ?names,
+                    allowed_tool_names = ?allowed_names,
+                    "retrying after undeclared tool call"
+                );
+            }
+            tool_name_correction_attempted = true;
+            prior_attempt_usage = merge_usage_estimates(
+                prior_attempt_usage,
+                usage
+                    .map(|usage| {
+                        usage_estimate_from_charge(pricing::charge_for_model_with_pricing(
+                            &upstream_model,
+                            usage,
+                            repair_template.provider.pricing,
+                        ))
+                    })
+                    .or(finalized_attempt_estimate)
+                    .unwrap_or(estimate),
+            );
+            active_exchange = active_exchange.with_tool_correction(&allowed_names)?;
+            attempts.push_front((repair_template, None));
+            continue;
         }
 
         let repair_candidate = match result.as_ref().err() {
@@ -1099,6 +1222,7 @@ async fn handle_inference(
         .as_ref()
         .map(|sent| sent.estimate)
         .unwrap_or_default();
+    let final_attempt_estimate = last_finalized_attempt_estimate.unwrap_or(local_estimate);
     let applied_pricing = last_sent.as_ref().and_then(|sent| sent.pricing);
     let actual_estimate = merge_usage_estimates(
         prior_attempt_usage,
@@ -1110,7 +1234,7 @@ async fn handle_inference(
                 cache_read_tokens: charge.cache_read_tokens,
                 cost_estimate: charge.cost_estimate,
             })
-            .unwrap_or(local_estimate),
+            .unwrap_or(final_attempt_estimate),
     );
     let billing_mode = if tool_repair_attempted && upstream_usage.is_some() {
         "upstream-returned+tool-repair"
@@ -1443,6 +1567,38 @@ fn validate_context_budget(
         )));
     }
     Ok(())
+}
+
+fn sensitive_tool_log_payload(
+    enabled: bool,
+    calls: &[crate::tool_use::UndeclaredToolCall],
+) -> Option<Vec<Value>> {
+    enabled.then(|| {
+        calls
+            .iter()
+            .map(|call| {
+                json!({
+                    "name": call.name,
+                    "id": call.call_id,
+                    "arguments": call.arguments,
+                })
+            })
+            .collect()
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolCorrectionDecision {
+    Retry,
+    Block,
+}
+
+fn tool_correction_decision(attempted: bool) -> ToolCorrectionDecision {
+    if attempted {
+        ToolCorrectionDecision::Block
+    } else {
+        ToolCorrectionDecision::Retry
+    }
 }
 
 fn classify_tool_outcome(
@@ -2152,10 +2308,39 @@ mod tests {
     use crate::config::{TokenCountingConfig, TokenCountingMode};
 
     use super::{
-        ENVIRONMENT_ID, ORGANIZATION_ID, PROJECT_ID, ResponseObservation, classify_tool_outcome,
-        recommended_input_limit, request_tenant_scope, request_traffic_class,
-        validate_context_budget, validate_message_request, validate_output_budget,
+        ENVIRONMENT_ID, ORGANIZATION_ID, PROJECT_ID, ResponseObservation,
+        ToolCorrectionDecision, classify_tool_outcome, recommended_input_limit,
+        request_tenant_scope, request_traffic_class, sensitive_tool_log_payload,
+        tool_correction_decision, validate_context_budget, validate_message_request,
+        validate_output_budget,
     };
+
+    #[test]
+    fn sensitive_tool_log_payload_is_built_only_when_enabled() {
+        let calls = vec![crate::tool_use::UndeclaredToolCall {
+            name: "unknown_tool".to_owned(),
+            call_id: Some("call-1".to_owned()),
+            arguments: serde_json::json!({"nested": {"secret": "value"}}),
+        }];
+
+        assert!(sensitive_tool_log_payload(false, &calls).is_none());
+        assert_eq!(
+            sensitive_tool_log_payload(true, &calls).unwrap()[0]["arguments"]["nested"]["secret"],
+            "value"
+        );
+    }
+
+    #[test]
+    fn tool_correction_decision_retries_only_once() {
+        assert_eq!(
+            tool_correction_decision(false),
+            ToolCorrectionDecision::Retry
+        );
+        assert_eq!(
+            tool_correction_decision(true),
+            ToolCorrectionDecision::Block
+        );
+    }
 
     #[test]
     fn anthropic_validation_accepts_mid_conversation_system_messages() {

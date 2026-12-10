@@ -12,7 +12,7 @@ use axum::{
     },
 };
 use futures_util::{Stream, StreamExt};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     config::ResolvedProvider,
@@ -24,7 +24,80 @@ use crate::{
     routes::AppState,
     stream_lifecycle::StreamLifecycle,
     types::{AnthropicRequest, anthropic_error_event, anthropic_request_value},
+    tool_use::{ToolProtocol, ToolResponsePolicy},
 };
+
+async fn collect_and_validate_anthropic_tool_stream(
+    mut frames: SseFrameStream,
+    policy: &ToolResponsePolicy,
+) -> Result<Vec<SseFrame>, AppError> {
+    let mut collected = Vec::new();
+    let mut blocks = BTreeMap::<usize, Value>::new();
+    let mut tool_arguments = BTreeMap::<usize, String>::new();
+    let mut saw_message_stop = false;
+    let mut usage = None;
+    while let Some(frame) = frames.next().await {
+        let frame = frame?;
+        for line in frame.data.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            let Ok(event) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            usage = event
+                .get("message")
+                .and_then(pricing::anthropic_usage_if_present)
+                .or_else(|| pricing::anthropic_usage_if_present(&event))
+                .or(usage);
+            match event.get("type").and_then(Value::as_str) {
+                Some("content_block_start") => {
+                    if let (Some(index), Some(block)) = (
+                        event.get("index").and_then(Value::as_u64),
+                        event.get("content_block"),
+                    ) {
+                        blocks.insert(index as usize, block.clone());
+                    }
+                }
+                Some("content_block_delta")
+                    if event
+                        .get("delta")
+                        .and_then(|delta| delta.get("type"))
+                        .and_then(Value::as_str)
+                        == Some("input_json_delta") =>
+                {
+                    let index = event.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    let partial = event
+                        .get("delta")
+                        .and_then(|delta| delta.get("partial_json"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    tool_arguments.entry(index).or_default().push_str(partial);
+                }
+                Some("message_stop") => saw_message_stop = true,
+                _ => {}
+            }
+        }
+        collected.push(frame);
+    }
+    if !saw_message_stop {
+        return Err(AppError::UpstreamProtocol(
+            "Anthropic stream ended without a message_stop event".to_owned(),
+        ));
+    }
+    for (index, raw) in tool_arguments {
+        if let Some(block) = blocks.get_mut(&index) {
+            block["input"] = serde_json::from_str(&raw).unwrap_or(Value::Null);
+        }
+    }
+    policy
+        .validate_anthropic_response(&json!({
+            "content": blocks.into_values().collect::<Vec<_>>()
+        }))
+        .map_err(|error| AppError::UndeclaredToolCall {
+            calls: error.calls,
+            allowed_names: policy.allowed_names(),
+            usage,
+        })?;
+    Ok(collected)
+}
 
 pub async fn chat_completions(
     state: AppState,
@@ -35,11 +108,27 @@ pub async fn chat_completions(
 ) -> Result<Response, AppError> {
     let mut body = request.to_anthropic_request(&resolved.model, request.stream)?;
     apply_provider_request_compatibility(&resolved.provider_id, &mut body);
+    let tool_policy = ToolResponsePolicy::from_outbound_body(ToolProtocol::Anthropic, &body)?;
     let headers = headers(&resolved.provider, client_headers)?;
     let url = resolved.provider.endpoint("/v1/messages");
 
     if request.stream {
         let include_usage = request.include_stream_usage();
+        if tool_policy.requires_response_validation() {
+            let frames = state.transport.post_json_sse(url, headers, body).await?;
+            let frames = collect_and_validate_anthropic_tool_stream(frames, &tool_policy).await?;
+            let events = anthropic_stream_to_openai(
+                Box::pin(futures_util::stream::iter(
+                    frames.into_iter().map(Ok::<_, AppError>),
+                )),
+                request.requested_model.clone(),
+                include_usage,
+                stream_lifecycle,
+            );
+            return Ok(Sse::new(events)
+                .keep_alive(KeepAlive::default())
+                .into_response());
+        }
         let frames = state.transport.post_json_sse(url, headers, body).await?;
         let events = anthropic_stream_to_openai(
             frames,
@@ -53,6 +142,15 @@ pub async fn chat_completions(
     } else {
         let upstream = state.transport.post_json(&url, &headers, &body).await?;
         let usage = pricing::anthropic_usage_if_present(&upstream);
+        if tool_policy.requires_response_validation() {
+            tool_policy
+                .validate_anthropic_response(&upstream)
+                .map_err(|error| AppError::UndeclaredToolCall {
+                    calls: error.calls,
+                    allowed_names: tool_policy.allowed_names(),
+                    usage,
+                })?;
+        }
         let converted = anthropic_response_to_openai(&upstream, &request.requested_model)?;
         stream_lifecycle.observe_openai_response(&converted);
         let mut response = Json(converted).into_response();
@@ -92,10 +190,26 @@ pub async fn messages(
     stream_lifecycle: StreamLifecycle,
 ) -> Result<Response, AppError> {
     let body = anthropic_request_value(&request, &resolved.model)?;
+    let tool_policy = ToolResponsePolicy::from_outbound_body(ToolProtocol::Anthropic, &body)?;
     let headers = headers(&resolved.provider, client_headers)?;
     let url = resolved.provider.endpoint("/v1/messages");
 
     if request.stream.unwrap_or(false) {
+        if tool_policy.requires_response_validation() {
+            let frames = state.transport.post_json_sse(url, headers, body).await?;
+            let frames = collect_and_validate_anthropic_tool_stream(frames, &tool_policy).await?;
+            let events: Pin<Box<dyn Stream<Item = Result<Event, AppError>> + Send>> =
+                Box::pin(normalize_anthropic_stream(
+                    Box::pin(futures_util::stream::iter(
+                        frames.into_iter().map(Ok::<_, AppError>),
+                    )),
+                    resolved.provider.deduplicate_stream_text,
+                    stream_lifecycle,
+                ));
+            return Ok(Sse::new(events)
+                .keep_alive(KeepAlive::default())
+                .into_response());
+        }
         let frames = state.transport.post_json_sse(url, headers, body).await?;
         let events: Pin<Box<dyn Stream<Item = Result<Event, AppError>> + Send>> =
             Box::pin(normalize_anthropic_stream(
@@ -109,6 +223,13 @@ pub async fn messages(
     } else {
         let response = state.transport.post_json(&url, &headers, &body).await?;
         let usage = pricing::anthropic_usage_if_present(&response);
+        tool_policy
+            .validate_anthropic_response(&response)
+            .map_err(|error| AppError::UndeclaredToolCall {
+                calls: error.calls,
+                allowed_names: tool_policy.allowed_names(),
+                usage,
+            })?;
         stream_lifecycle.observe_anthropic_response(&response);
         let mut response = Json(response).into_response();
         if let Some(usage) = usage {
@@ -364,6 +485,26 @@ mod tests {
         let mut anthropic = serde_json::json!({ "tool_choice": { "type": "tool" } });
         apply_provider_request_compatibility("anthropic", &mut anthropic);
         assert!(anthropic.get("thinking").is_none());
+    }
+
+    #[tokio::test]
+    async fn buffered_tool_stream_rejects_undeclared_name_before_replay() {
+        let frames: SseFrameStream = Box::pin(stream::iter(vec![
+            Ok(frame("content_block_start", r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"delete_file","input":{}}}"#)),
+            Ok(frame("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"secret\"}"}}"#)),
+            Ok(frame("message_stop", r#"{"type":"message_stop"}"#)),
+        ]));
+        let policy = ToolResponsePolicy::from_outbound_body(
+            ToolProtocol::Anthropic,
+            &json!({"tools": [{"name": "read_file"}]}),
+        )
+        .unwrap();
+
+        let error = collect_and_validate_anthropic_tool_stream(frames, &policy)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AppError::UndeclaredToolCall { .. }));
+        assert!(!error.to_string().contains("secret"));
     }
 
     #[tokio::test]

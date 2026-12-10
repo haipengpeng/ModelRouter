@@ -1,4 +1,6 @@
 // 如何把请求发给 OpenAI 或兼容 OpenAI 格式的后端服务（比如 vLLM, llama.cpp, DeepSeek, xAI 等）
+use std::collections::BTreeMap;
+
 use axum::{
     Json,
     http::HeaderMap,
@@ -16,7 +18,7 @@ use crate::{
     },
     error::AppError,
     exchange::ExchangeRequest,
-    http::Header,
+    http::{Header, SseFrame, SseFrameStream},
     pricing::{self, USAGE_HEADER},
     providers::{
         openai_client_stream::{openai_complete_to_stream, openai_stream_passthrough},
@@ -24,12 +26,139 @@ use crate::{
     },
     routes::AppState,
     stream_lifecycle::StreamLifecycle,
-    tool_use::ToolResponsePolicy,
+    tool_use::{ToolProtocol, ToolResponsePolicy},
     types::{
         AnthropicRequest, anthropic_to_openai_request, openai_response_to_anthropic,
         validate_anthropic_to_openai_fidelity,
     },
 };
+
+#[derive(Default)]
+struct BufferedOpenAiToolCall {
+    id: Option<String>,
+    name: Option<String>,
+    arguments: String,
+}
+
+async fn collect_and_validate_openai_tool_stream(
+    mut frames: SseFrameStream,
+    policy: &ToolResponsePolicy,
+) -> Result<Vec<SseFrame>, AppError> {
+    use futures_util::StreamExt;
+
+    let mut collected = Vec::new();
+    let mut calls = BTreeMap::<usize, BufferedOpenAiToolCall>::new();
+    let mut saw_terminal = false;
+    let mut usage = None;
+    while let Some(frame) = frames.next().await {
+        let frame = frame?;
+        for line in frame.data.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            if line == "[DONE]" {
+                saw_terminal = true;
+                continue;
+            }
+            let chunk: Value = serde_json::from_str(line).map_err(|error| {
+                AppError::UpstreamProtocol(format!(
+                    "invalid OpenAI-compatible SSE chunk: {error}"
+                ))
+            })?;
+            usage = pricing::openai_usage_if_present(&chunk).or(usage);
+            for choice in chunk
+                .get("choices")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if choice
+                    .get("finish_reason")
+                    .is_some_and(|reason| !reason.is_null())
+                {
+                    saw_terminal = true;
+                }
+                if let Some(function_call) = choice
+                    .get("delta")
+                    .and_then(|delta| delta.get("function_call"))
+                {
+                    let state = calls.entry(usize::MAX).or_default();
+                    if let Some(name) = function_call.get("name").and_then(Value::as_str) {
+                        match &mut state.name {
+                            Some(seen) if name.starts_with(seen.as_str()) => {
+                                seen.clear();
+                                seen.push_str(name);
+                            }
+                            Some(seen) if !seen.ends_with(name) => seen.push_str(name),
+                            None => state.name = Some(name.to_owned()),
+                            _ => {}
+                        }
+                    }
+                    if let Some(arguments) =
+                        function_call.get("arguments").and_then(Value::as_str)
+                    {
+                        state.arguments.push_str(arguments);
+                    }
+                }
+                if let Some(tool_calls) = choice
+                    .get("delta")
+                    .and_then(|delta| delta.get("tool_calls"))
+                    .and_then(Value::as_array)
+                {
+                    for tool_call in tool_calls {
+                        let index = tool_call.get("index").and_then(Value::as_u64).unwrap_or(0)
+                            as usize;
+                        let state = calls.entry(index).or_default();
+                        if let Some(id) = tool_call.get("id").and_then(Value::as_str) {
+                            state.id = Some(id.to_owned());
+                        }
+                        if let Some(function) = tool_call.get("function") {
+                            if let Some(name) = function.get("name").and_then(Value::as_str) {
+                                match &mut state.name {
+                                    Some(seen) if name.starts_with(seen.as_str()) => {
+                                        seen.clear();
+                                        seen.push_str(name);
+                                    }
+                                    Some(seen) if !seen.ends_with(name) => seen.push_str(name),
+                                    None => state.name = Some(name.to_owned()),
+                                    _ => {}
+                                }
+                            }
+                            if let Some(arguments) = function.get("arguments").and_then(Value::as_str)
+                            {
+                                state.arguments.push_str(arguments);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        collected.push(frame);
+    }
+    if !saw_terminal {
+        return Err(AppError::UpstreamProtocol(
+            "OpenAI-compatible stream ended without [DONE] or finish_reason".to_owned(),
+        ));
+    }
+    let response = json!({
+        "choices": [{
+            "message": {
+                "tool_calls": calls.into_values().map(|call| json!({
+                    "id": call.id,
+                    "function": {
+                        "name": call.name,
+                        "arguments": call.arguments
+                    }
+                })).collect::<Vec<_>>()
+            }
+        }]
+    });
+    policy
+        .validate_openai_response(&response)
+        .map_err(|error| AppError::UndeclaredToolCall {
+            calls: error.calls,
+            allowed_names: policy.allowed_names(),
+            usage,
+        })?;
+    Ok(collected)
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct ToolArgumentRepair;
@@ -57,9 +186,20 @@ pub async fn chat_completions(
                 &mut body,
             )?;
             apply_tool_use_capabilities(&mut body, &resolved.provider.tool_use)?;
+            let outbound_tool_policy =
+                ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
             apply_buffered_generation_defaults(&mut body);
             let upstream = state.transport.post_json(&url, &headers, &body).await?;
             let usage = pricing::openai_usage_if_present(&upstream);
+            if outbound_tool_policy.requires_response_validation() {
+                outbound_tool_policy
+                    .validate_openai_response(&upstream)
+                    .map_err(|error| AppError::UndeclaredToolCall {
+                        calls: error.calls,
+                        allowed_names: outbound_tool_policy.allowed_names(),
+                        usage,
+                    })?;
+            }
             stream_lifecycle.observe_openai_response(&upstream);
             if stream_lifecycle.response_observation().tool_call_count > 0
                 || stream_lifecycle.response_observation().text_present
@@ -95,9 +235,28 @@ pub async fn chat_completions(
             &mut body,
         )?;
         apply_tool_use_capabilities(&mut body, &resolved.provider.tool_use)?;
+        let outbound_tool_policy =
+            ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
         let frames = state.transport.post_json_sse(url, headers, body).await?;
-        let events =
-            openai_stream_passthrough(frames, request.requested_model.clone(), stream_lifecycle);
+        let frames = if outbound_tool_policy.requires_response_validation() {
+            collect_and_validate_openai_tool_stream(frames, &outbound_tool_policy).await?
+        } else {
+            let events = openai_stream_passthrough(
+                frames,
+                request.requested_model.clone(),
+                stream_lifecycle,
+            );
+            return Ok(Sse::new(events)
+                .keep_alive(KeepAlive::default())
+                .into_response());
+        };
+        let events = openai_stream_passthrough(
+            Box::pin(futures_util::stream::iter(
+                frames.into_iter().map(Ok::<_, AppError>),
+            )),
+            request.requested_model.clone(),
+            stream_lifecycle,
+        );
         Ok(Sse::new(events)
             .keep_alive(KeepAlive::default())
             .into_response())
@@ -113,8 +272,19 @@ pub async fn chat_completions(
             &mut body,
         )?;
         apply_tool_use_capabilities(&mut body, &resolved.provider.tool_use)?;
+        let outbound_tool_policy =
+            ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
         let mut upstream = state.transport.post_json(&url, &headers, &body).await?;
         let usage = pricing::openai_usage_if_present(&upstream);
+        if outbound_tool_policy.requires_response_validation() {
+            outbound_tool_policy
+                .validate_openai_response(&upstream)
+                .map_err(|error| AppError::UndeclaredToolCall {
+                    calls: error.calls,
+                    allowed_names: outbound_tool_policy.allowed_names(),
+                    usage,
+                })?;
+        }
         stream_lifecycle.observe_openai_response(&upstream);
         if let Some(object) = upstream.as_object_mut()
             && object.contains_key("model")
@@ -160,9 +330,20 @@ pub async fn messages(
     if request.stream.unwrap_or(false) {
         if resolved.provider.buffer_stream_text {
             let mut body = anthropic_request_body(&request, &resolved, false)?;
+            let outbound_tool_policy =
+                ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
             apply_buffered_generation_defaults(&mut body);
             let upstream = state.transport.post_json(&url, &headers, &body).await?;
             let usage = pricing::openai_usage_if_present(&upstream);
+            if outbound_tool_policy.requires_response_validation() {
+                outbound_tool_policy
+                    .validate_openai_response(&upstream)
+                    .map_err(|error| AppError::UndeclaredToolCall {
+                        calls: error.calls,
+                        allowed_names: outbound_tool_policy.allowed_names(),
+                        usage,
+                    })?;
+            }
             let message = openai_response_to_anthropic(&upstream, &request.model, &tool_policy)?;
             stream_lifecycle.observe_anthropic_response(&message);
             if stream_lifecycle.response_observation().tool_call_count > 0
@@ -190,9 +371,28 @@ pub async fn messages(
             ToolArgumentMode::Cumulative | ToolArgumentMode::BestEffort
         );
         let body = anthropic_request_body(&request, &resolved, true)?;
+        let outbound_tool_policy =
+            ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
         let frames = state.transport.post_json_sse(url, headers, body).await?;
+        let frames = if outbound_tool_policy.requires_response_validation() {
+            collect_and_validate_openai_tool_stream(frames, &outbound_tool_policy).await?
+        } else {
+            let events = openai_stream_to_anthropic(
+                frames,
+                request.model.clone(),
+                deduplicate_stream_text,
+                deduplicate_tool_arguments,
+                stream_lifecycle,
+                tool_policy,
+            );
+            return Ok(Sse::new(events)
+                .keep_alive(KeepAlive::default())
+                .into_response());
+        };
         let events = openai_stream_to_anthropic(
-            frames,
+            Box::pin(futures_util::stream::iter(
+                frames.into_iter().map(Ok::<_, AppError>),
+            )),
             request.model.clone(),
             deduplicate_stream_text,
             deduplicate_tool_arguments,
@@ -208,7 +408,18 @@ pub async fn messages(
             apply_tool_argument_repair(&mut body, repair)?;
         }
         let response = state.transport.post_json(&url, &headers, &body).await?;
+        let outbound_tool_policy =
+            ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
         let usage = pricing::openai_usage_if_present(&response);
+        if outbound_tool_policy.requires_response_validation() {
+            outbound_tool_policy
+                .validate_openai_response(&response)
+                .map_err(|error| AppError::UndeclaredToolCall {
+                    calls: error.calls,
+                    allowed_names: outbound_tool_policy.allowed_names(),
+                    usage,
+                })?;
+        }
         let message = openai_response_to_anthropic(&response, &request.model, &tool_policy)
             .map_err(|error| error.with_tool_argument_usage(usage))?;
         stream_lifecycle.observe_anthropic_response(&message);
@@ -471,6 +682,96 @@ mod tests {
                 },
             )]),
         }
+    }
+
+    #[tokio::test]
+    async fn buffered_openai_stream_checks_legacy_function_call_name() {
+        use futures_util::stream;
+        let frames: SseFrameStream = Box::pin(stream::iter(vec![
+            Ok(SseFrame {
+                event: None,
+                id: None,
+                retry: None,
+                comments: Vec::new(),
+                data: r#"{"choices":[{"delta":{"function_call":{"name":"delete_file","arguments":"{}"}},"finish_reason":"function_call"}]}
+[DONE]"#.to_owned(),
+            }),
+        ]));
+        let policy = ToolResponsePolicy::from_outbound_body(
+            ToolProtocol::OpenAi,
+            &json!({"tools": [{"type":"function","function":{"name":"read_file"}}]}),
+        )
+        .unwrap();
+
+        let error = collect_and_validate_openai_tool_stream(frames, &policy)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AppError::UndeclaredToolCall { .. }));
+        assert!(error.to_string().contains("delete_file"));
+    }
+
+    #[tokio::test]
+    async fn buffered_openai_stream_joins_split_tool_name() {
+        use futures_util::stream;
+        let frames: SseFrameStream = Box::pin(stream::iter(vec![
+            Ok(SseFrame {
+                event: None,
+                id: None,
+                retry: None,
+                comments: Vec::new(),
+                data: r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_","arguments":""}}]},"finish_reason":null}]}"#.to_owned(),
+            }),
+            Ok(SseFrame {
+                event: None,
+                id: None,
+                retry: None,
+                comments: Vec::new(),
+                data: r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+[DONE]"#.to_owned(),
+            }),
+        ]));
+        let policy = ToolResponsePolicy::from_outbound_body(
+            ToolProtocol::OpenAi,
+            &json!({"tools": [{"type":"function","function":{"name":"read_file"}}]}),
+        )
+        .unwrap();
+
+        collect_and_validate_openai_tool_stream(frames, &policy)
+            .await
+            .expect("split declared name should be reassembled");
+    }
+
+    #[tokio::test]
+    async fn buffered_openai_stream_rejects_interleaved_undeclared_tool() {
+        use futures_util::stream;
+        let frames: SseFrameStream = Box::pin(stream::iter(vec![
+            Ok(SseFrame {
+                event: None,
+                id: None,
+                retry: None,
+                comments: Vec::new(),
+                data: r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"delete_file","arguments":"{\"path\":"}}]},"finish_reason":null}]}"#.to_owned(),
+            }),
+            Ok(SseFrame {
+                event: None,
+                id: None,
+                retry: None,
+                comments: Vec::new(),
+                data: r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"secret\"}"}}]},"finish_reason":"tool_calls"}]}
+[DONE]"#.to_owned(),
+            }),
+        ]));
+        let policy = ToolResponsePolicy::from_outbound_body(
+            ToolProtocol::OpenAi,
+            &json!({"tools": [{"type":"function","function":{"name":"read_file"}}]}),
+        )
+        .unwrap();
+
+        let error = collect_and_validate_openai_tool_stream(frames, &policy)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AppError::UndeclaredToolCall { .. }));
+        assert!(!error.to_string().contains("secret"));
     }
 
     #[test]

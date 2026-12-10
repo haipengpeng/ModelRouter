@@ -45,12 +45,16 @@ pub enum AppError {
     Upstream { status: u16, body: String },
     #[error("upstream protocol error: {0}")]
     UpstreamProtocol(String),
-    #[error(
-        "upstream tool arguments failed strict schema validation at {instance_path} (schema path {schema_path}; value [redacted])"
-    )]
+    #[error("upstream tool arguments failed strict schema validation at {instance_path} (schema path {schema_path}; value [redacted])")]
     ToolArgumentsInvalid {
         instance_path: String,
         schema_path: String,
+        usage: Option<TokenUsageBreakdown>,
+    },
+    #[error("upstream returned undeclared tool call(s): {}", .calls.iter().map(|call| call.name.as_str()).collect::<Vec<_>>().join(", "))]
+    UndeclaredToolCall {
+        calls: Vec<crate::tool_use::UndeclaredToolCall>,
+        allowed_names: Vec<String>,
         usage: Option<TokenUsageBreakdown>,
     },
     #[error(transparent)]
@@ -85,6 +89,7 @@ impl AppError {
             Self::Upstream { .. } => "upstream_http",
             Self::UpstreamProtocol(_) => "upstream_protocol",
             Self::ToolArgumentsInvalid { .. } => "tool_arguments_invalid",
+            Self::UndeclaredToolCall { .. } => "undeclared_tool_call",
         }
     }
 
@@ -106,6 +111,13 @@ impl AppError {
     pub(crate) fn tool_argument_usage(&self) -> Option<TokenUsageBreakdown> {
         match self {
             Self::ToolArgumentsInvalid { usage, .. } => *usage,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn undeclared_tool_usage(&self) -> Option<TokenUsageBreakdown> {
+        match self {
+            Self::UndeclaredToolCall { usage, .. } => *usage,
             _ => None,
         }
     }
@@ -150,6 +162,9 @@ impl AppError {
                 "upstream tool arguments failed strict schema validation \
                  [value and validation paths redacted]"
                     .to_owned()
+            }
+            Self::UndeclaredToolCall { .. } => {
+                "upstream returned an undeclared tool call [arguments redacted]".to_owned()
             }
             Self::Io(_) => "I/O error [details redacted]".to_owned(),
             Self::Json(_) => "JSON error [details redacted]".to_owned(),
@@ -262,7 +277,8 @@ impl IntoResponse for AppError {
             AppError::Transport(_)
             | AppError::Upstream { .. }
             | AppError::UpstreamProtocol(_)
-            | AppError::ToolArgumentsInvalid { .. } => "upstream_error",
+            | AppError::ToolArgumentsInvalid { .. }
+            | AppError::UndeclaredToolCall { .. } => "upstream_error",
             AppError::Config(_)
             | AppError::Database(_)
             | AppError::MissingSecret(_)
@@ -309,7 +325,8 @@ fn status_code(error: &AppError) -> StatusCode {
         AppError::ProviderNotFound(_) => StatusCode::BAD_REQUEST,
         AppError::Transport(_)
         | AppError::UpstreamProtocol(_)
-        | AppError::ToolArgumentsInvalid { .. } => StatusCode::BAD_GATEWAY,
+        | AppError::ToolArgumentsInvalid { .. }
+        | AppError::UndeclaredToolCall { .. } => StatusCode::BAD_GATEWAY,
         AppError::Upstream { status, .. } => {
             if (400..=599).contains(status) {
                 StatusCode::from_u16(*status).unwrap_or(StatusCode::BAD_GATEWAY)
@@ -340,6 +357,7 @@ fn error_code(error: &AppError) -> &'static str {
         AppError::Upstream { .. } => "upstream_error",
         AppError::UpstreamProtocol(_) => "upstream_protocol_error",
         AppError::ToolArgumentsInvalid { .. } => "tool_arguments_invalid",
+        AppError::UndeclaredToolCall { .. } => "undeclared_tool_call",
         AppError::Io(_) => "io_error",
         AppError::Json(_) => "json_error",
     }
@@ -372,7 +390,8 @@ fn error_hint(error: &AppError) -> &'static str {
         AppError::Transport(_)
         | AppError::Upstream { .. }
         | AppError::UpstreamProtocol(_)
-        | AppError::ToolArgumentsInvalid { .. } => {
+        | AppError::ToolArgumentsInvalid { .. }
+        | AppError::UndeclaredToolCall { .. } => {
             "上游 provider 连接失败，可先在系统设置中测试连接并查看请求日志。"
         }
         AppError::Io(_) | AppError::Json(_) => {
@@ -391,6 +410,26 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[tokio::test]
+    async fn undeclared_tool_error_is_a_redacted_bad_gateway_error() {
+        let response = AppError::UndeclaredToolCall {
+            calls: vec![crate::tool_use::UndeclaredToolCall {
+                name: "unknown_tool".to_owned(),
+                call_id: Some("call-1".to_owned()),
+                arguments: serde_json::json!({"secret": "do-not-return"}),
+            }],
+            allowed_names: vec!["read_file".to_owned()],
+            usage: None,
+        }
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error"]["code"], "undeclared_tool_call");
+        assert!(!body.to_string().contains("do-not-return"));
+    }
 
     #[tokio::test]
     async fn rate_limited_response_sets_retry_after() {

@@ -10,16 +10,219 @@ use crate::{
     types::AnthropicRequest,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolProtocol {
+    Anthropic,
+    OpenAi,
+}
+
+#[derive(Clone)]
+pub struct UndeclaredToolCall {
+    pub name: String,
+    pub call_id: Option<String>,
+    pub arguments: Value,
+}
+
+impl std::fmt::Debug for UndeclaredToolCall {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("UndeclaredToolCall")
+            .field("name", &self.name)
+            .field("call_id", &self.call_id)
+            .field("arguments", &"[redacted]")
+            .finish()
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ToolValidationError {
+    pub calls: Vec<UndeclaredToolCall>,
+}
+
+impl std::fmt::Debug for ToolValidationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ToolValidationError")
+            .field("names", &self.calls.iter().map(|call| &call.name).collect::<Vec<_>>())
+            .field("calls", &self.calls)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolResponsePolicy {
     validation: ToolResponseValidation,
     allowed_names: Option<HashSet<String>>,
+    enforce_outbound_names: bool,
     input_validators: HashMap<String, Validator>,
     minimum_calls: usize,
     maximum_calls: Option<usize>,
 }
 
 impl ToolResponsePolicy {
+    pub(crate) fn from_outbound_body(
+        protocol: ToolProtocol,
+        body: &Value,
+    ) -> Result<Self, AppError> {
+        let tools = body.get("tools").and_then(Value::as_array);
+        if body.get("tools").is_some() && tools.is_none() {
+            return Err(AppError::Config(
+                "outbound tools field must be an array".to_owned(),
+            ));
+        }
+
+        let mut allowed_names = HashSet::new();
+        for (index, tool) in tools.into_iter().flatten().enumerate() {
+            let name = match protocol {
+                ToolProtocol::Anthropic => tool.get("name").and_then(Value::as_str),
+                ToolProtocol::OpenAi => tool
+                    .get("function")
+                    .and_then(|function| function.get("name"))
+                    .and_then(Value::as_str),
+            }
+            .ok_or_else(|| {
+                AppError::Config(format!("outbound tools[{index}] is missing its name"))
+            })?;
+            allowed_names.insert(name.to_owned());
+        }
+
+        let tool_choice = body.get("tool_choice");
+        let disabled = match protocol {
+            ToolProtocol::Anthropic => {
+                tool_choice.and_then(|choice| choice.get("type")).and_then(Value::as_str)
+                    == Some("none")
+            }
+            ToolProtocol::OpenAi => tool_choice.and_then(Value::as_str) == Some("none"),
+        };
+        if disabled {
+            allowed_names.clear();
+        }
+
+        let named_choice = match protocol {
+            ToolProtocol::Anthropic => tool_choice
+                .filter(|choice| choice.get("type").and_then(Value::as_str) == Some("tool"))
+                .and_then(|choice| choice.get("name"))
+                .and_then(Value::as_str),
+            ToolProtocol::OpenAi => tool_choice
+                .filter(|choice| choice.get("type").and_then(Value::as_str) == Some("function"))
+                .and_then(|choice| choice.get("function"))
+                .and_then(|function| function.get("name"))
+                .and_then(Value::as_str),
+        };
+        if let Some(name) = named_choice {
+            allowed_names.retain(|allowed| allowed == name);
+        }
+
+        Ok(Self {
+            validation: ToolResponseValidation::Strict,
+            allowed_names: Some(allowed_names),
+            enforce_outbound_names: body.get("tools").is_some(),
+            input_validators: HashMap::new(),
+            minimum_calls: 0,
+            maximum_calls: None,
+        })
+    }
+
+    pub(crate) fn allowed_names(&self) -> Vec<String> {
+        let mut names = self
+            .allowed_names
+            .as_ref()
+            .map(|names| names.iter().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    pub(crate) fn requires_response_validation(&self) -> bool {
+        self.enforce_outbound_names
+    }
+
+    pub(crate) fn allows(&self, name: &str) -> bool {
+        self.allowed_names
+            .as_ref()
+            .is_some_and(|allowed_names| allowed_names.contains(name))
+    }
+
+    pub(crate) fn validate_anthropic_response(
+        &self,
+        response: &Value,
+    ) -> Result<(), ToolValidationError> {
+        let calls = response
+            .get("content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_use"))
+            .filter_map(|block| {
+                let name = block.get("name").and_then(Value::as_str)?.to_owned();
+                if self.allows(&name) {
+                    return None;
+                }
+                Some(UndeclaredToolCall {
+                    name,
+                    call_id: block.get("id").and_then(Value::as_str).map(ToOwned::to_owned),
+                    arguments: block.get("input").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .collect::<Vec<_>>();
+        if calls.is_empty() {
+            Ok(())
+        } else {
+            Err(ToolValidationError { calls })
+        }
+    }
+
+    pub(crate) fn validate_openai_response(
+        &self,
+        response: &Value,
+    ) -> Result<(), ToolValidationError> {
+        let choice = response
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|choices| choices.first());
+        let message = choice.and_then(|choice| choice.get("message"));
+        let calls = message
+            .and_then(|message| message.get("tool_calls"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|call| {
+                let function = call.get("function")?;
+                let name = function.get("name").and_then(Value::as_str)?.to_owned();
+                if self.allows(&name) {
+                    return None;
+                }
+                let arguments = function
+                    .get("arguments")
+                    .and_then(Value::as_str)
+                    .and_then(|arguments| serde_json::from_str::<Value>(arguments).ok())
+                    .unwrap_or(Value::Null);
+                Some(UndeclaredToolCall {
+                    name,
+                    call_id: call.get("id").and_then(Value::as_str).map(ToOwned::to_owned),
+                    arguments,
+                })
+            })
+            .chain(message.and_then(|message| message.get("function_call")).and_then(|call| {
+                let name = call.get("name").and_then(Value::as_str)?.to_owned();
+                if self.allows(&name) {
+                    return None;
+                }
+                let arguments = call
+                    .get("arguments")
+                    .and_then(Value::as_str)
+                    .and_then(|arguments| serde_json::from_str::<Value>(arguments).ok())
+                    .unwrap_or(Value::Null);
+                Some(UndeclaredToolCall { name, call_id: None, arguments })
+            }))
+            .collect::<Vec<_>>();
+        if calls.is_empty() {
+            Ok(())
+        } else {
+            Err(ToolValidationError { calls })
+        }
+    }
+
     pub fn for_anthropic_request(
         request: &AnthropicRequest,
         tool_use: &ToolUseConfig,
@@ -80,6 +283,7 @@ impl ToolResponsePolicy {
         Ok(Self {
             validation: tool_use.response_validation,
             allowed_names,
+            enforce_outbound_names: true,
             input_validators,
             minimum_calls,
             maximum_calls,
@@ -91,6 +295,7 @@ impl ToolResponsePolicy {
         Self {
             validation: ToolResponseValidation::BestEffort,
             allowed_names: None,
+            enforce_outbound_names: false,
             input_validators: HashMap::new(),
             minimum_calls: 0,
             maximum_calls: None,
@@ -707,6 +912,115 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn outbound_policy_rejects_undeclared_anthropic_tool_use() {
+        let policy = ToolResponsePolicy::from_outbound_body(
+            ToolProtocol::Anthropic,
+            &json!({"tools": [{"name": "read_file"}]}),
+        )
+        .unwrap();
+        let error = policy
+            .validate_anthropic_response(&json!({
+                "content": [{
+                    "type": "tool_use",
+                    "id": "toolu_1",
+                    "name": "delete_file",
+                    "input": {"secret": "private"}
+                }]
+            }))
+            .unwrap_err();
+
+        assert_eq!(error.calls[0].name, "delete_file");
+        assert_eq!(error.calls[0].arguments["secret"], "private");
+        assert!(!format!("{error:?}").contains("private"));
+    }
+
+    #[test]
+    fn outbound_policy_checks_openai_legacy_function_call() {
+        let policy = ToolResponsePolicy::from_outbound_body(
+            ToolProtocol::OpenAi,
+            &json!({"tools": [{"type": "function", "function": {"name": "read_file"}}]}),
+        )
+        .unwrap();
+        let error = policy
+            .validate_openai_response(&json!({
+                "choices": [{"message": {"function_call": {
+                    "name": "delete_file",
+                    "arguments": "{\"path\":\"secret\"}"
+                }}}]
+            }))
+            .unwrap_err();
+
+        assert_eq!(error.calls[0].name, "delete_file");
+        assert_eq!(error.calls[0].arguments["path"], "secret");
+    }
+
+    #[test]
+    fn outbound_policy_without_tools_does_not_enable_response_validation() {
+        let policy = ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &json!({})).unwrap();
+        assert!(!policy.requires_response_validation());
+    }
+
+    #[test]
+    fn outbound_policy_extracts_anthropic_tool_names() {
+        let policy = ToolResponsePolicy::from_outbound_body(
+            ToolProtocol::Anthropic,
+            &json!({
+                "tools": [
+                    {"name": "read_file", "input_schema": {"type": "object"}},
+                    {"name": "search", "input_schema": {"type": "object"}}
+                ],
+                "tool_choice": {"type": "auto"}
+            }),
+        )
+        .unwrap();
+
+        assert!(policy.allows("read_file"));
+        assert!(policy.allows("search"));
+        assert!(!policy.allows("delete_file"));
+    }
+
+    #[test]
+    fn outbound_policy_disallows_tools_when_tool_choice_is_none() {
+        let policy = ToolResponsePolicy::from_outbound_body(
+            ToolProtocol::OpenAi,
+            &json!({
+                "tools": [{"type": "function", "function": {"name": "read_file"}}],
+                "tool_choice": "none"
+            }),
+        )
+        .unwrap();
+
+        assert!(!policy.allows("read_file"));
+    }
+
+    #[test]
+    fn outbound_policy_rejects_undeclared_response_name_without_arguments() {
+        let policy = ToolResponsePolicy::from_outbound_body(
+            ToolProtocol::OpenAi,
+            &json!({
+                "tools": [{"type": "function", "function": {"name": "read_file"}}]
+            }),
+        )
+        .unwrap();
+
+        let error = policy
+            .validate_openai_response(&json!({
+                "choices": [{"message": {"tool_calls": [{
+                    "id": "call_1",
+                    "function": {
+                        "name": "delete_file",
+                        "arguments": "{\"secret\":\"do-not-log\"}"
+                    }
+                }]}}]
+            }))
+            .unwrap_err();
+
+        assert_eq!(error.calls[0].name, "delete_file");
+        assert_eq!(error.calls[0].arguments["secret"], "do-not-log");
+        assert!(!format!("{error:?}").contains("do-not-log"));
     }
 
     #[test]

@@ -1306,6 +1306,16 @@ async fn admin_update_settings(
         }
     }
 
+    if let Some(logging) = body.get("inferenceContentLogging") {
+        let enabled = logging["enabled"].as_bool().expect("validated settings body");
+        state.control.set_inference_content_logging(enabled)?;
+        changes.push(if enabled {
+            "开启推理工具参数日志（可能包含敏感内容）".to_owned()
+        } else {
+            "关闭后续推理工具参数日志".to_owned()
+        });
+    }
+
     if !changes.is_empty() {
         record_admin_activity(
             &state,
@@ -1325,24 +1335,41 @@ fn validate_settings_update_body(body: &Value) -> Result<(), AppError> {
     let object = body
         .as_object()
         .ok_or_else(|| AppError::InvalidRequest("settings body must be an object".to_owned()))?;
-    if let Some(field) = object.keys().find(|field| field.as_str() != "gateway") {
+    if let Some(field) = object
+        .keys()
+        .find(|field| !matches!(field.as_str(), "gateway" | "inferenceContentLogging"))
+    {
         return Err(AppError::InvalidRequest(format!(
             "settings field `{field}` is read-only; change the deployment configuration and restart"
         )));
     }
-    let Some(gateway) = object.get("gateway") else {
-        return Ok(());
-    };
-    let gateway = gateway
-        .as_object()
-        .ok_or_else(|| AppError::InvalidRequest("settings.gateway must be an object".to_owned()))?;
-    if let Some(field) = gateway
-        .keys()
-        .find(|field| !matches!(field.as_str(), "defaultProvider" | "providerOrder"))
-    {
-        return Err(AppError::InvalidRequest(format!(
-            "settings.gateway field `{field}` is not supported"
-        )));
+    if let Some(logging) = object.get("inferenceContentLogging") {
+        let logging = logging.as_object().ok_or_else(|| {
+            AppError::InvalidRequest("settings.inferenceContentLogging must be an object".to_owned())
+        })?;
+        if logging.keys().any(|key| key != "enabled") {
+            return Err(AppError::InvalidRequest(
+                "settings.inferenceContentLogging contains an unsupported field".to_owned(),
+            ));
+        }
+        if !logging.get("enabled").is_some_and(Value::is_boolean) {
+            return Err(AppError::InvalidRequest(
+                "settings.inferenceContentLogging.enabled must be a boolean".to_owned(),
+            ));
+        }
+    }
+    if let Some(gateway) = object.get("gateway") {
+        let gateway = gateway.as_object().ok_or_else(|| {
+            AppError::InvalidRequest("settings.gateway must be an object".to_owned())
+        })?;
+        if let Some(field) = gateway
+            .keys()
+            .find(|field| !matches!(field.as_str(), "defaultProvider" | "providerOrder"))
+        {
+            return Err(AppError::InvalidRequest(format!(
+                "settings.gateway field `{field}` is not supported"
+            )));
+        }
     }
     Ok(())
 }
@@ -5032,6 +5059,112 @@ data: [DONE]
         assert_eq!(rows[0]["toolOutcome"], "tool_called");
     }
 
+    #[tokio::test]
+    async fn undeclared_tool_is_corrected_once_before_delivery() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let upstream = spawn_correcting_tool_upstream(calls.clone(), bodies.clone(), false).await;
+        let state = test_state(upstream, 1024 * 1024);
+        let mut body = message_body(false);
+        body["tools"] = json!([{
+            "name": "read_file",
+            "input_schema": {"type": "object"}
+        }]);
+
+        let (status, response) = post_message(router(state), body).await;
+
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let bodies = bodies.lock().unwrap();
+        assert!(bodies[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("read_file"));
+        assert!(response.contains("read_file"));
+        assert!(!response.contains("delete_file"));
+    }
+
+    #[tokio::test]
+    async fn second_undeclared_tool_is_blocked_without_third_call() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let upstream = spawn_correcting_tool_upstream(calls.clone(), bodies, true).await;
+        let state = test_state(upstream, 1024 * 1024);
+        let ledger = state.ledger.clone();
+        let mut body = message_body(false);
+        body["tools"] = json!([{
+            "name": "read_file",
+            "input_schema": {"type": "object"}
+        }]);
+
+        let (status, response) = post_message(router(state), body).await;
+
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{response}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap()["error"]["code"],
+            "undeclared_tool_call"
+        );
+        assert!(!response.contains("secret-value"));
+        let rows = wait_for_usage_rows(&ledger, 1).await;
+        assert_eq!(rows[0]["inputTokens"], 20);
+        assert_eq!(rows[0]["outputTokens"], 4);
+    }
+
+    #[tokio::test]
+    async fn streaming_undeclared_tool_is_buffered_and_corrected_before_delivery() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let upstream = spawn_correcting_tool_stream_upstream(calls.clone(), false).await;
+        let state = test_state(upstream, 1024 * 1024);
+        let mut body = message_body(true);
+        body["tools"] = json!([{
+            "name": "read_file",
+            "input_schema": {"type": "object"}
+        }]);
+
+        let (status, response) = post_message(router(state), body).await;
+
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(response.contains("read_file"));
+        assert!(!response.contains("delete_file"));
+    }
+
+    #[tokio::test]
+    async fn second_streaming_undeclared_tool_returns_502_without_events() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let upstream = spawn_correcting_tool_stream_upstream(calls.clone(), true).await;
+        let state = test_state(upstream, 1024 * 1024);
+        let mut body = message_body(true);
+        body["tools"] = json!([{
+            "name": "read_file",
+            "input_schema": {"type": "object"}
+        }]);
+
+        let (status, response) = post_message(router(state), body).await;
+
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{response}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap()["error"]["code"],
+            "undeclared_tool_call"
+        );
+        assert!(!response.contains("event:"));
+    }
+
+    #[test]
+    fn settings_update_accepts_valid_inference_content_logging_toggle() {
+        assert!(validate_settings_update_body(&json!({
+            "inferenceContentLogging": { "enabled": true }
+        })).is_ok());
+        assert!(validate_settings_update_body(&json!({
+            "inferenceContentLogging": { "enabled": "yes" }
+        })).is_err());
+        assert!(validate_settings_update_body(&json!({
+            "inferenceContentLogging": { "enabled": true, "extra": false }
+        })).is_err());
+    }
+
     #[test]
     fn settings_update_rejects_read_only_runtime_fields() {
         assert!(
@@ -5598,6 +5731,84 @@ data: {"type":"message_stop"}
     async fn response_body(response: Response) -> String {
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    async fn spawn_correcting_tool_stream_upstream(
+        calls: Arc<AtomicUsize>,
+        always_invalid: bool,
+    ) -> String {
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let calls = calls.clone();
+                async move {
+                    let attempt = calls.fetch_add(1, Ordering::SeqCst);
+                    let name = if attempt == 0 || always_invalid {
+                        "delete_file"
+                    } else {
+                        "read_file"
+                    };
+                    let body = format!(
+                        "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"call-{attempt}\",\"function\":{{\"name\":\"{name}\",\"arguments\":\"{{\\\"path\\\":\\\"Cargo.toml\\\"}}\"}}}}]}},\"finish_reason\":null}}]}}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+                    );
+                    (StatusCode::OK, [(CONTENT_TYPE, "text/event-stream")], body)
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        format!("http://{addr}/v1")
+    }
+
+    async fn spawn_correcting_tool_upstream(
+        calls: Arc<AtomicUsize>,
+        bodies: Arc<Mutex<Vec<Value>>>,
+        always_invalid: bool,
+    ) -> String {
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let calls = calls.clone();
+                let bodies = bodies.clone();
+                async move {
+                    bodies.lock().unwrap().push(body);
+                    let attempt = calls.fetch_add(1, Ordering::SeqCst);
+                    let name = if attempt == 0 || always_invalid {
+                        "delete_file"
+                    } else {
+                        "read_file"
+                    };
+                    Json(json!({
+                        "id": format!("chatcmpl-{attempt}"),
+                        "choices": [{
+                            "finish_reason": "tool_calls",
+                            "message": {
+                                "role": "assistant",
+                                "content": null,
+                                "tool_calls": [{
+                                    "id": format!("call-{attempt}"),
+                                    "type": "function",
+                                    "function": {
+                                        "name": name,
+                                        "arguments": "{\"path\":\"secret-value\"}"
+                                    }
+                                }]
+                            }
+                        }],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 2}
+                    }))
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        format!("http://{addr}/v1")
     }
 
     async fn spawn_openai_upstream(

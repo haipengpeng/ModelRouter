@@ -43,6 +43,10 @@ pub(super) fn settings_row(state: &AppState) -> Value {
             "defaultProvider": config.default_provider,
             "providerOrder": config.provider_order,
         },
+        "inferenceContentLogging": {
+            "enabled": state.control.inference_content_logging().unwrap_or(false),
+            "revision": state.control.inference_content_logging_revision(),
+        },
         "smartRouting": {
             "mode": config.smart_routing.mode.as_str(),
             "defaultProfile": config.smart_routing.default_profile.as_str(),
