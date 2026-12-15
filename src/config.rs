@@ -40,6 +40,7 @@ pub enum ToolValidationMode {
 }
 
 impl ToolValidationMode {
+    #[allow(dead_code)]
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Off => "off",

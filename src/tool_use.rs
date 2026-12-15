@@ -61,6 +61,7 @@ pub struct ToolResponsePolicy {
 }
 
 impl ToolResponsePolicy {
+    #[allow(dead_code)]
     pub(crate) fn from_outbound_body(
         protocol: ToolProtocol,
         body: &Value,

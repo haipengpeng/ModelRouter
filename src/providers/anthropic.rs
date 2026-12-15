@@ -239,6 +239,7 @@ pub async fn messages(
                 calls: error.calls,
                 allowed_names: tool_policy.allowed_names(),
                 usage,
+                correction_allowed: tool_policy.correction_allowed(),
             })?;
         stream_lifecycle.observe_anthropic_response(&response);
         let mut response = Json(response).into_response();

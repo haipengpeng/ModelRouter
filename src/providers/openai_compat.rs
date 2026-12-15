@@ -346,7 +346,7 @@ pub async fn messages(
         &anthropic_request_body(&request, &resolved, false)?,
         resolved.tool_validation_mode,
     )?;
-    let validate_tool_names =
+    let _validate_tool_names =
         outbound_tool_policy.requires_response_validation() || strict_tool_name_validation;
 
     if request.stream.unwrap_or(false) {
@@ -453,6 +453,7 @@ pub async fn messages(
                     calls: error.calls,
                     allowed_names: outbound_tool_policy.allowed_names(),
                     usage,
+                    correction_allowed: outbound_tool_policy.correction_allowed(),
                 })?;
         }
         let message = openai_response_to_anthropic(&response, &request.model, &tool_policy)
