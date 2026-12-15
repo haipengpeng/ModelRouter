@@ -156,6 +156,7 @@ async fn collect_and_validate_openai_tool_stream(
             calls: error.calls,
             allowed_names: policy.allowed_names(),
             usage,
+            correction_allowed: policy.correction_allowed(),
         })?;
     Ok(collected)
 }
@@ -187,7 +188,11 @@ pub async fn chat_completions(
             )?;
             apply_tool_use_capabilities(&mut body, &resolved.provider.tool_use)?;
             let outbound_tool_policy =
-                ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
+                ToolResponsePolicy::from_outbound_body_with_mode(
+                    ToolProtocol::OpenAi,
+                    &body,
+                    resolved.tool_validation_mode,
+                )?;
             apply_buffered_generation_defaults(&mut body);
             let upstream = state.transport.post_json(&url, &headers, &body).await?;
             let usage = pricing::openai_usage_if_present(&upstream);
@@ -198,6 +203,7 @@ pub async fn chat_completions(
                         calls: error.calls,
                         allowed_names: outbound_tool_policy.allowed_names(),
                         usage,
+                        correction_allowed: outbound_tool_policy.correction_allowed(),
                     })?;
             }
             stream_lifecycle.observe_openai_response(&upstream);
@@ -236,7 +242,11 @@ pub async fn chat_completions(
         )?;
         apply_tool_use_capabilities(&mut body, &resolved.provider.tool_use)?;
         let outbound_tool_policy =
-            ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
+            ToolResponsePolicy::from_outbound_body_with_mode(
+                    ToolProtocol::OpenAi,
+                    &body,
+                    resolved.tool_validation_mode,
+                )?;
         let frames = state.transport.post_json_sse(url, headers, body).await?;
         let frames = if outbound_tool_policy.requires_response_validation() {
             collect_and_validate_openai_tool_stream(frames, &outbound_tool_policy).await?
@@ -273,7 +283,11 @@ pub async fn chat_completions(
         )?;
         apply_tool_use_capabilities(&mut body, &resolved.provider.tool_use)?;
         let outbound_tool_policy =
-            ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
+            ToolResponsePolicy::from_outbound_body_with_mode(
+                    ToolProtocol::OpenAi,
+                    &body,
+                    resolved.tool_validation_mode,
+                )?;
         let mut upstream = state.transport.post_json(&url, &headers, &body).await?;
         let usage = pricing::openai_usage_if_present(&upstream);
         if outbound_tool_policy.requires_response_validation() {
@@ -283,6 +297,7 @@ pub async fn chat_completions(
                     calls: error.calls,
                     allowed_names: outbound_tool_policy.allowed_names(),
                     usage,
+                    correction_allowed: outbound_tool_policy.correction_allowed(),
                 })?;
         }
         stream_lifecycle.observe_openai_response(&upstream);
@@ -324,14 +339,25 @@ pub async fn messages(
         }
         validate_anthropic_to_openai_fidelity(&request)?;
     }
-    let tool_policy =
-        ToolResponsePolicy::for_anthropic_request(&request, &resolved.provider.tool_use)?;
+    let tool_policy = ToolResponsePolicy::for_anthropic_request(&request, &resolved.provider.tool_use)?;
+    let strict_tool_name_validation = tool_policy.is_strict();
+    let outbound_tool_policy = ToolResponsePolicy::from_outbound_body_with_mode(
+        ToolProtocol::OpenAi,
+        &anthropic_request_body(&request, &resolved, false)?,
+        resolved.tool_validation_mode,
+    )?;
+    let validate_tool_names =
+        outbound_tool_policy.requires_response_validation() || strict_tool_name_validation;
 
     if request.stream.unwrap_or(false) {
         if resolved.provider.buffer_stream_text {
             let mut body = anthropic_request_body(&request, &resolved, false)?;
             let outbound_tool_policy =
-                ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
+                ToolResponsePolicy::from_outbound_body_with_mode(
+                    ToolProtocol::OpenAi,
+                    &body,
+                    resolved.tool_validation_mode,
+                )?;
             apply_buffered_generation_defaults(&mut body);
             let upstream = state.transport.post_json(&url, &headers, &body).await?;
             let usage = pricing::openai_usage_if_present(&upstream);
@@ -342,6 +368,7 @@ pub async fn messages(
                         calls: error.calls,
                         allowed_names: outbound_tool_policy.allowed_names(),
                         usage,
+                        correction_allowed: outbound_tool_policy.correction_allowed(),
                     })?;
             }
             let message = openai_response_to_anthropic(&upstream, &request.model, &tool_policy)?;
@@ -372,7 +399,11 @@ pub async fn messages(
         );
         let body = anthropic_request_body(&request, &resolved, true)?;
         let outbound_tool_policy =
-            ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
+            ToolResponsePolicy::from_outbound_body_with_mode(
+                    ToolProtocol::OpenAi,
+                    &body,
+                    resolved.tool_validation_mode,
+                )?;
         let frames = state.transport.post_json_sse(url, headers, body).await?;
         let frames = if outbound_tool_policy.requires_response_validation() {
             collect_and_validate_openai_tool_stream(frames, &outbound_tool_policy).await?
@@ -409,7 +440,11 @@ pub async fn messages(
         }
         let response = state.transport.post_json(&url, &headers, &body).await?;
         let outbound_tool_policy =
-            ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &body)?;
+            ToolResponsePolicy::from_outbound_body_with_mode(
+                    ToolProtocol::OpenAi,
+                    &body,
+                    resolved.tool_validation_mode,
+                )?;
         let usage = pricing::openai_usage_if_present(&response);
         if outbound_tool_policy.requires_response_validation() {
             outbound_tool_policy
@@ -697,9 +732,10 @@ mod tests {
 [DONE]"#.to_owned(),
             }),
         ]));
-        let policy = ToolResponsePolicy::from_outbound_body(
+        let policy = ToolResponsePolicy::from_outbound_body_with_mode(
             ToolProtocol::OpenAi,
             &json!({"tools": [{"type":"function","function":{"name":"read_file"}}]}),
+            crate::config::ToolValidationMode::CorrectOnce,
         )
         .unwrap();
 
@@ -730,9 +766,10 @@ mod tests {
 [DONE]"#.to_owned(),
             }),
         ]));
-        let policy = ToolResponsePolicy::from_outbound_body(
+        let policy = ToolResponsePolicy::from_outbound_body_with_mode(
             ToolProtocol::OpenAi,
             &json!({"tools": [{"type":"function","function":{"name":"read_file"}}]}),
+            crate::config::ToolValidationMode::CorrectOnce,
         )
         .unwrap();
 
@@ -761,9 +798,10 @@ mod tests {
 [DONE]"#.to_owned(),
             }),
         ]));
-        let policy = ToolResponsePolicy::from_outbound_body(
+        let policy = ToolResponsePolicy::from_outbound_body_with_mode(
             ToolProtocol::OpenAi,
             &json!({"tools": [{"type":"function","function":{"name":"read_file"}}]}),
+            crate::config::ToolValidationMode::CorrectOnce,
         )
         .unwrap();
 

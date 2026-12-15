@@ -56,6 +56,7 @@ pub enum AppError {
         calls: Vec<crate::tool_use::UndeclaredToolCall>,
         allowed_names: Vec<String>,
         usage: Option<TokenUsageBreakdown>,
+        correction_allowed: bool,
     },
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -421,6 +422,7 @@ mod tests {
             }],
             allowed_names: vec!["read_file".to_owned()],
             usage: None,
+            correction_allowed: false,
         }
         .into_response();
 

@@ -5,7 +5,7 @@ use jsonschema::Validator;
 use serde_json::{Map, Value};
 
 use crate::{
-    config::{ToolResponseValidation, ToolUseConfig},
+    config::{ToolResponseValidation, ToolUseConfig, ToolValidationMode},
     error::AppError,
     types::AnthropicRequest,
 };
@@ -54,6 +54,7 @@ pub struct ToolResponsePolicy {
     validation: ToolResponseValidation,
     allowed_names: Option<HashSet<String>>,
     enforce_outbound_names: bool,
+    correction_allowed: bool,
     input_validators: HashMap<String, Validator>,
     minimum_calls: usize,
     maximum_calls: Option<usize>,
@@ -63,6 +64,14 @@ impl ToolResponsePolicy {
     pub(crate) fn from_outbound_body(
         protocol: ToolProtocol,
         body: &Value,
+    ) -> Result<Self, AppError> {
+        Self::from_outbound_body_with_mode(protocol, body, ToolValidationMode::CorrectOnce)
+    }
+
+    pub(crate) fn from_outbound_body_with_mode(
+        protocol: ToolProtocol,
+        body: &Value,
+        mode: ToolValidationMode,
     ) -> Result<Self, AppError> {
         let tools = body.get("tools").and_then(Value::as_array);
         if body.get("tools").is_some() && tools.is_none() {
@@ -116,7 +125,9 @@ impl ToolResponsePolicy {
         Ok(Self {
             validation: ToolResponseValidation::Strict,
             allowed_names: Some(allowed_names),
-            enforce_outbound_names: body.get("tools").is_some(),
+            enforce_outbound_names: body.get("tools").is_some()
+                && (mode != ToolValidationMode::Off),
+            correction_allowed: mode == ToolValidationMode::CorrectOnce,
             input_validators: HashMap::new(),
             minimum_calls: 0,
             maximum_calls: None,
@@ -131,6 +142,10 @@ impl ToolResponsePolicy {
             .unwrap_or_default();
         names.sort();
         names
+    }
+
+    pub(crate) fn correction_allowed(&self) -> bool {
+        self.correction_allowed
     }
 
     pub(crate) fn requires_response_validation(&self) -> bool {
@@ -283,7 +298,9 @@ impl ToolResponsePolicy {
         Ok(Self {
             validation: tool_use.response_validation,
             allowed_names,
-            enforce_outbound_names: true,
+            enforce_outbound_names: tools.is_some()
+                && tool_use.response_validation == ToolResponseValidation::Strict,
+            correction_allowed: false,
             input_validators,
             minimum_calls,
             maximum_calls,
@@ -296,6 +313,7 @@ impl ToolResponsePolicy {
             validation: ToolResponseValidation::BestEffort,
             allowed_names: None,
             enforce_outbound_names: false,
+            correction_allowed: false,
             input_validators: HashMap::new(),
             minimum_calls: 0,
             maximum_calls: None,
@@ -916,9 +934,10 @@ mod tests {
 
     #[test]
     fn outbound_policy_rejects_undeclared_anthropic_tool_use() {
-        let policy = ToolResponsePolicy::from_outbound_body(
+        let policy = ToolResponsePolicy::from_outbound_body_with_mode(
             ToolProtocol::Anthropic,
             &json!({"tools": [{"name": "read_file"}]}),
+            ToolValidationMode::CorrectOnce,
         )
         .unwrap();
         let error = policy
@@ -961,6 +980,33 @@ mod tests {
     fn outbound_policy_without_tools_does_not_enable_response_validation() {
         let policy = ToolResponsePolicy::from_outbound_body(ToolProtocol::OpenAi, &json!({})).unwrap();
         assert!(!policy.requires_response_validation());
+    }
+
+    #[test]
+    fn off_mode_does_not_enforce_global_name_policy() {
+        let policy = ToolResponsePolicy::from_outbound_body_with_mode(
+            ToolProtocol::OpenAi,
+            &json!({"tools": [{"type":"function","function":{"name":"read_file"}}]}),
+            ToolValidationMode::Off,
+        )
+        .unwrap();
+        assert!(!policy.requires_response_validation());
+    }
+
+    #[test]
+    fn strict_provider_validation_remains_enabled_when_global_mode_is_off() {
+        let policy = ToolResponsePolicy::for_anthropic_request(
+            &serde_json::from_value(json!({
+                "model":"test",
+                "tools":[{"name":"read_file","input_schema":{"type":"object"}}],
+                "messages":[{"role":"user","content":"hello"}]
+            })).unwrap(),
+            &ToolUseConfig {
+                response_validation: ToolResponseValidation::Strict,
+                ..ToolUseConfig::default()
+            },
+        ).unwrap();
+        assert!(policy.requires_response_validation());
     }
 
     #[test]

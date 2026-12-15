@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 校验每次实际发送给 Anthropic 或 OpenAI-compatible 底层模型的工具集合；首次收到未声明工具时纠正重试一次，第二次违规时阻断，并提供管理员控制的敏感参数日志开关。
+**Goal:** 通过部署级全局 TOML 模式控制最终出站工具名校验：默认关闭；`block` 违规即阻断；`correct_once` 首次纠正重试一次、第二次阻断；两协议和流式均覆盖，并提供管理员控制的敏感参数日志开关。
 
-**Architecture:** 从最终 provider request body 构建不可变工具策略；Provider 适配层校验完整非流式响应或已缓冲的工具流式响应，并将未声明工具调用作为类型化错误交回 `client_api` attempt loop。该 loop 至多执行一次纠正 attempt，沿用账单和 fallback 管理；控制面持久化默认关闭的正文开关，Dashboard 暴露管理员开关和敏感数据提示。
+**Architecture:** 在 `AppConfig` 增加默认 `off` 的 `ToolValidationMode`，通过 `RuntimeConfig::reload()` 热加载。Provider 适配层仅在 mode 非 `off` 时从最终出站 body 建策略并校验完整响应/缓冲的带工具 SSE；mode `block` 返回类型化违规错误，`correct_once` 交回 `client_api` attempt loop 做一次重试。Provider 既有 `response_validation=strict` 在全局 off 时继续工作。控制面正文日志开关仍独立控制完整参数日志。
 
 **Tech Stack:** Rust 2024、Axum、Serde/serde_json、Tokio、futures-util、tracing、现有 JSON 控制面存储；Dashboard React、TypeScript、TanStack Query、Vitest；本地 Node mock 的 shell acceptance script。
 
@@ -13,7 +13,11 @@
 - 覆盖 Anthropic Messages 与 OpenAI Chat Completions 两种客户端协议及两种 Provider 协议。
 - 工具允许集合必须从最终出站请求 body 生成，须反映协议转换、工具能力和 `tool_choice` 的最终结果。
 - 新增纠正重试只处理未声明工具名；工具参数 JSON/Schema 错误继续走现有参数校验/修复逻辑。
-- 一次逻辑请求最多执行一次未声明工具纠正；第二次仍违规不得发起第三次调用。
+- 全局配置 `[tool_validation] mode = "off" | "block" | "correct_once"`；省略时默认 `off`，未知值使配置校验失败。
+- 配置仅来自部署 TOML，经 Dashboard “热加载运行配置”生效；Dashboard 不提供覆盖控件。
+- `off` 时跳过本 feature 的统一名称校验、纠正和 SSE 缓冲；Provider `tool_use.response_validation = "strict"` 的既有校验继续生效。
+- `block` 时未声明工具名直接返回 502，不进行纠正重试。
+- `correct_once` 时每个逻辑请求最多一次名称纠正；第二次违规不能发起第三次调用。
 - 请求包含非空 `tools` 且 `stream=true` 时缓冲上游 SSE，复用现有响应/流字节限制；无工具流继续实时透传。
 - 完整工具参数只在请求开始时观察到正文日志开关开启时写入结构化 tracing；开关关闭时不得序列化参数用于日志。
 - 普通日志始终只记录有界元数据；Header、API Key、Authorization、Cookie 和 provider credential 永不进入新增日志。
@@ -54,7 +58,24 @@
 
 ## 实施任务
 
-### Task 1: 工具策略与声明名称校验器
+- Modify: `src/config.rs`
+- Modify: `config.example.toml`
+- Test: `src/config.rs` 内配置解析/校验测试
+
+**Interfaces:**
+- Produces `ToolValidationMode::{Off, Block, CorrectOnce}`; serde strings are `off`, `block`, `correct_once`.
+- `AppConfig.tool_validation_mode: ToolValidationMode` defaults to `Off` for absent legacy config.
+- TOML surface is `[tool_validation] mode = "off" | "block" | "correct_once"`.
+- `ToolValidationMode::from_app_config(config: &AppConfig)` is unnecessary; pass the snapshot’s enum explicitly to Provider adapters.
+
+- [ ] **Step 1: Write failing TOML tests.** No `[tool_validation]` parses as Off; each three valid mode strings parses to the matching enum; an unknown mode is rejected by `AppConfig::load`/validation with a bounded config error.
+- [ ] **Step 2: Run `cargo test config::tests::tool_validation_mode --lib` and confirm expected missing field/type failure.**
+- [ ] **Step 3: Add serde enum and `AppConfig` field.** Add `#[serde(default)]` only to the optional file section so old config defaults Off; validation keeps accepted modes exhaustive through serde enum parsing.
+- [ ] **Step 4: Add env-default initialization and update every `AppConfig` test/helper literal.** Keep env behavior absent: mode comes only from TOML, so restart and hot reload have one source of truth.
+- [ ] **Step 5: Add `tool_validation` section to `config.example.toml`.** Show `mode = "off"` and comments describing block/correct_once.
+- [ ] **Step 6: Run config tests.** `cargo test config::tests::tool_validation_mode --lib`.
+
+### Task 2: 工具策略与声明名称校验器
 
 **Files:**
 - Modify: `src/tool_use.rs`

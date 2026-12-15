@@ -2524,6 +2524,7 @@ mod tests {
                 ),
             ]),
             smart_routing: Default::default(),
+            tool_validation_mode: crate::config::ToolValidationMode::Off,
         };
 
         let rows = client_api::public_model_rows(&config);
@@ -2577,6 +2578,7 @@ mod tests {
             providers: HashMap::from([("mimo".to_owned(), provider)]),
             aliases: HashMap::new(),
             smart_routing: Default::default(),
+            tool_validation_mode: crate::config::ToolValidationMode::Off,
         };
 
         let rows = client_api::public_model_rows(&config);
@@ -5959,6 +5961,7 @@ data: {"type":"message_stop"}
                 providers: HashMap::from([("mimo".to_owned(), provider)]),
                 aliases: HashMap::new(),
                 smart_routing: Default::default(),
+            tool_validation_mode: crate::config::ToolValidationMode::Off,
             })),
             auth: Arc::new(AuthStore::for_tests()),
             oidc: Arc::new(OidcService::disabled()),
@@ -6054,6 +6057,7 @@ data: {"type":"message_stop"}
                 providers: HashMap::from([("anthropic".to_owned(), provider)]),
                 aliases: HashMap::new(),
                 smart_routing: Default::default(),
+            tool_validation_mode: crate::config::ToolValidationMode::Off,
             })),
             auth: Arc::new(AuthStore::for_tests()),
             oidc: Arc::new(OidcService::disabled()),

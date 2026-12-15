@@ -1072,26 +1072,29 @@ async fn handle_inference(
             break;
         }
 
-        if let Some((calls, allowed_names, usage)) = result.as_ref().err().and_then(|error| {
+        if let Some((calls, allowed_names, usage, correction_allowed)) = result.as_ref().err().and_then(|error| {
             let AppError::UndeclaredToolCall {
                 calls,
                 allowed_names,
                 usage,
+                correction_allowed,
             } = error
             else {
                 return None;
             };
-            Some((calls.clone(), allowed_names.clone(), *usage))
+            Some((calls.clone(), allowed_names.clone(), *usage, *correction_allowed))
         }) {
-            let action = match tool_correction_decision(tool_name_correction_attempted) {
-                ToolCorrectionDecision::Retry => "retry_with_tool_correction",
-                ToolCorrectionDecision::Block => "blocked_after_tool_correction",
+            let correction_attempt = tool_name_correction_attempted;
+            let action = if correction_allowed && !correction_attempt {
+                "retry_with_tool_correction"
+            } else {
+                "blocked_after_tool_correction"
             };
             let names = calls
                 .iter()
                 .map(|call| call.name.as_str())
                 .collect::<Vec<_>>();
-            let blocked = tool_correction_decision(tool_name_correction_attempted)
+            let blocked = tool_correction_decision(correction_attempt || !correction_allowed)
                 == ToolCorrectionDecision::Block;
             let sensitive_calls = sensitive_tool_log_payload(log_tool_arguments, &calls);
             if blocked {
@@ -1103,7 +1106,7 @@ async fn handle_inference(
                         upstream_model = upstream_model.as_str(),
                         protocol = protocol.as_str(),
                         action,
-                        correction_attempt = true,
+                        correction_attempt,
                         undeclared_tool_names = ?names,
                         allowed_tool_names = ?allowed_names,
                         undeclared_tool_calls = %serde_json::Value::Array(sensitive_calls),
@@ -1117,7 +1120,7 @@ async fn handle_inference(
                         upstream_model = upstream_model.as_str(),
                         protocol = protocol.as_str(),
                         action,
-                        correction_attempt = true,
+                        correction_attempt,
                         undeclared_tool_names = ?names,
                         allowed_tool_names = ?allowed_names,
                         "blocking repeated undeclared tool call"

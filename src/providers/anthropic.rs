@@ -95,6 +95,7 @@ async fn collect_and_validate_anthropic_tool_stream(
             calls: error.calls,
             allowed_names: policy.allowed_names(),
             usage,
+            correction_allowed: policy.correction_allowed(),
         })?;
     Ok(collected)
 }
@@ -108,7 +109,11 @@ pub async fn chat_completions(
 ) -> Result<Response, AppError> {
     let mut body = request.to_anthropic_request(&resolved.model, request.stream)?;
     apply_provider_request_compatibility(&resolved.provider_id, &mut body);
-    let tool_policy = ToolResponsePolicy::from_outbound_body(ToolProtocol::Anthropic, &body)?;
+    let tool_policy = ToolResponsePolicy::from_outbound_body_with_mode(
+        ToolProtocol::Anthropic,
+        &body,
+        resolved.tool_validation_mode,
+    )?;
     let headers = headers(&resolved.provider, client_headers)?;
     let url = resolved.provider.endpoint("/v1/messages");
 
@@ -149,6 +154,7 @@ pub async fn chat_completions(
                     calls: error.calls,
                     allowed_names: tool_policy.allowed_names(),
                     usage,
+                    correction_allowed: tool_policy.correction_allowed(),
                 })?;
         }
         let converted = anthropic_response_to_openai(&upstream, &request.requested_model)?;
@@ -190,7 +196,11 @@ pub async fn messages(
     stream_lifecycle: StreamLifecycle,
 ) -> Result<Response, AppError> {
     let body = anthropic_request_value(&request, &resolved.model)?;
-    let tool_policy = ToolResponsePolicy::from_outbound_body(ToolProtocol::Anthropic, &body)?;
+    let tool_policy = ToolResponsePolicy::from_outbound_body_with_mode(
+        ToolProtocol::Anthropic,
+        &body,
+        resolved.tool_validation_mode,
+    )?;
     let headers = headers(&resolved.provider, client_headers)?;
     let url = resolved.provider.endpoint("/v1/messages");
 
@@ -494,9 +504,11 @@ mod tests {
             Ok(frame("content_block_delta", r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"secret\"}"}}"#)),
             Ok(frame("message_stop", r#"{"type":"message_stop"}"#)),
         ]));
-        let policy = ToolResponsePolicy::from_outbound_body(
+        let policy = ToolResponsePolicy::from_outbound_body_with_mode(
             ToolProtocol::Anthropic,
             &json!({"tools": [{"name": "read_file"}]}),
+            crate::config::ToolValidationMode::CorrectOnce,
+            crate::config::ToolValidationMode::CorrectOnce,
         )
         .unwrap();
 

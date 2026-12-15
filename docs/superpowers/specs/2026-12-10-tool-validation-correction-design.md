@@ -7,23 +7,40 @@ ModelRouter 当前已经校验客户端请求中的 Anthropic 工具定义、`to
 本 feature 的目标是：
 
 1. 覆盖 Anthropic Messages 与 OpenAI Chat Completions 两种客户端协议。
-2. 在每次真正发送给底层 Provider 前，根据最终出站请求建立工具允许集合。
-3. 在收到模型响应后校验工具调用名称，阻止未声明工具直接返回客户端。
-4. 首次出现未声明工具时，记录日志并向同一 Provider/model 发起一次带纠正指令的重试。
-5. 第二次仍出现未声明工具时阻断请求，返回稳定的 `undeclared_tool_call` 错误。
-6. `stream=true` 且请求包含工具时，先完整缓冲并校验上游 SSE，再向客户端输出，确保客户端不会收到第一次违规响应的前缀。
+2. 新增部署级全局配置 `[tool_validation] mode = "off" | "block" | "correct_once"`，缺省为 `off`，未知模式作为配置错误拒绝加载。
+3. `off` 不执行本 feature 的统一未声明工具名校验、纠正重试或带工具 SSE 缓冲；既有 Provider `tool_use.response_validation = "strict"` 的行为保持不变。
+4. `block` 在每次真正发送给底层 Provider 前根据最终出站请求建立允许集合，并在响应中发现未声明工具时阻断，不重试。
+5. `correct_once` 同样校验；首次违规时记录日志并向同一 Provider/model 发起一次带纠正指令的重试，第二次仍违规时阻断。
+6. `stream=true`、请求包含工具且 mode 非 `off` 时，先完整缓冲并校验上游 SSE，再向客户端输出。
 7. 普通日志始终记录低基数结构化元数据；完整违规工具参数仅在管理员开启推理正文日志开关时写入当前普通日志文件。
-8. 不改变现有账单、Provider fallback、参数 Schema 修复和流生命周期语义之外的既有行为。
+8. mode 由 `config.toml` 配置，通过现有 Dashboard “热加载运行配置”生效；只读设置页展示当前值，不允许 Dashboard 覆盖部署配置。
+9. 不改变现有账单、Provider fallback、参数 Schema 修复和流生命周期语义之外的既有行为。
 
 本次不实施 Elasticsearch、Logstash、正文搜索、详情页或完整正文日志管线；只接入正文日志开关的最小运行时能力，为敏感参数日志提供明确控制点。
 
 ## 已确认的产品规则
 
+### 校验模式与配置
+
+在 `config.toml` 顶层增加部署级模式：
+
+```toml
+[tool_validation]
+mode = "off" # off | block | correct_once
+```
+
+- `mode` 缺省为 `off`，兼容旧配置；仅接受 `off`、`block`、`correct_once`，其它值使配置校验失败。
+- 设置通过现有 Dashboard “热加载运行配置”重新加载；设置页只展示当前模式，不提供运行时覆盖。
+- `off` 时本 feature 不执行统一工具名校验/纠正，不缓冲带工具 SSE；Provider 既有 `tool_use.response_validation = "strict"` 名称与参数校验照常执行。
+- `block` 时从每次最终出站 request body 生成允许工具集合，响应出现未声明工具立即阻断，不纠正重试。
+- `correct_once` 时执行同一校验；首次违规进行一次纠正重试，第二次违规阻断。
+- 不同于敏感正文开关，该模式不改变普通日志的脱敏边界；完整参数仍只受 `inferenceContentLogging.enabled` 控制。
+
 ### 校验范围
 
 - Anthropic `/v1/messages` 与 OpenAI `/v1/chat/completions` 均覆盖。
-- 校验以最终出站请求为准，而不是简单复用客户端原始请求。这样可以覆盖协议转换、模型替换、`tool_choice=none`、Provider 能力处理和其它出站 body 修改。
-- 没有非空工具声明的请求不触发新增的模型工具名校验。
+- 当全局模式不是 `off` 时，校验以最终出站请求为准；当 mode 为 `off` 时只保留 Provider 原有 strict 行为。
+- 没有非空工具声明的请求不触发新的统一校验；`tool_choice=none` 且请求带工具时拒绝任何响应工具调用。
 - 现有客户端输入校验、工具参数 JSON 校验和 JSON Schema 校验继续保留。
 
 ### 违规行为
