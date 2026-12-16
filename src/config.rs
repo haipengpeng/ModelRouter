@@ -27,6 +27,33 @@ pub struct AppConfig {
     pub providers: HashMap<String, ProviderConfig>,
     pub aliases: HashMap<String, String>,
     pub smart_routing: SmartRoutingConfig,
+    pub tool_validation_mode: ToolValidationMode,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolValidationMode {
+    #[default]
+    Off,
+    Block,
+    CorrectOnce,
+}
+
+impl ToolValidationMode {
+    #[allow(dead_code)]
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Block => "block",
+            Self::CorrectOnce => "correct_once",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(default)]
+struct ToolValidationSection {
+    mode: ToolValidationMode,
 }
 
 pub struct RuntimeConfig {
@@ -531,6 +558,7 @@ pub struct ResolvedProvider {
     pub provider_id: String,
     pub provider: ProviderConfig,
     pub model: String,
+    pub tool_validation_mode: ToolValidationMode,
 }
 
 impl fmt::Debug for AppConfig {
@@ -632,6 +660,7 @@ struct FileConfig {
     providers: Option<HashMap<String, ProviderSection>>,
     aliases: Option<HashMap<String, String>>,
     routing: Option<SmartRoutingConfig>,
+    tool_validation: Option<ToolValidationSection>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -935,6 +964,7 @@ impl AppConfig {
                 provider_id: provider_id.to_owned(),
                 provider: provider.clone(),
                 model: requested_model.to_owned(),
+                tool_validation_mode: self.tool_validation_mode,
             });
         }
 
@@ -943,6 +973,7 @@ impl AppConfig {
                 provider_id: provider_id.to_owned(),
                 provider: provider.clone(),
                 model: requested_model.to_owned(),
+                tool_validation_mode: self.tool_validation_mode,
             });
         }
 
@@ -961,6 +992,7 @@ impl AppConfig {
             provider_id: self.default_provider.clone(),
             provider,
             model,
+            tool_validation_mode: self.tool_validation_mode,
         })
     }
 
@@ -992,6 +1024,7 @@ impl AppConfig {
                 provider_id: target.to_owned(),
                 provider,
                 model,
+                tool_validation_mode: self.tool_validation_mode,
             });
         }
 
@@ -1017,6 +1050,7 @@ impl AppConfig {
             provider_id: provider_id.to_owned(),
             provider,
             model,
+            tool_validation_mode: self.tool_validation_mode,
         })
     }
 
@@ -1216,6 +1250,7 @@ impl AppConfig {
             providers,
             aliases: file.aliases.unwrap_or_default(),
             smart_routing,
+            tool_validation_mode: file.tool_validation.unwrap_or_default().mode,
         })
     }
 
@@ -1266,6 +1301,7 @@ impl AppConfig {
             providers,
             aliases,
             smart_routing,
+            tool_validation_mode: ToolValidationMode::Off,
         })
     }
 }
@@ -3028,6 +3064,7 @@ mod tests {
                 "openrouter:anthropic/claude-sonnet-4".to_owned(),
             )]),
             smart_routing: SmartRoutingConfig::default(),
+            tool_validation_mode: ToolValidationMode::Off,
         }
     }
 
@@ -3409,6 +3446,41 @@ mod tests {
 
         assert_eq!(resolved.provider.display_name, "OpenRouter");
         assert_eq!(resolved.model, "anthropic/claude-sonnet-4");
+    }
+
+    #[test]
+    fn tool_validation_mode_defaults_off_and_parses_supported_modes() {
+        let legacy: FileConfig = toml::from_str(
+            r#"
+            default_provider = "local_vllm"
+            provider_order = ["local_vllm"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy.tool_validation.unwrap_or_default().mode,
+            ToolValidationMode::Off
+        );
+
+        for (value, expected) in [
+            ("off", ToolValidationMode::Off),
+            ("block", ToolValidationMode::Block),
+            ("correct_once", ToolValidationMode::CorrectOnce),
+        ] {
+            let document = format!("[tool_validation]\nmode = \"{value}\"");
+            let file: FileConfig = toml::from_str(&document).unwrap();
+            assert_eq!(file.tool_validation.unwrap().mode, expected);
+        }
+    }
+
+    #[test]
+    fn tool_validation_mode_rejects_unknown_values() {
+        let error = toml::from_str::<FileConfig>(
+            r#"[tool_validation]
+            mode = "sometimes""#,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("sometimes"));
     }
 
     #[test]

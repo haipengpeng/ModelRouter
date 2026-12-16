@@ -31,6 +31,10 @@ export const mockSettings: SystemSettings = {
       'custom',
     ],
   },
+  inferenceContentLogging: {
+    enabled: false,
+    revision: 0,
+  },
   smartRouting: {
     mode: 'shadow',
     defaultProfile: 'balanced',

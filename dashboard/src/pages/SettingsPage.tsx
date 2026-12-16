@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useAuditEvents, useExportBackup, useProviders, useReloadConfig, useRouterStatus, useSettings, useTestProviderConnection } from '@/hooks'
+import { useAuditEvents, useExportBackup, useProviders, useReloadConfig, useRouterStatus, useSettings, useTestProviderConnection, useUpdateInferenceContentLogging } from '@/hooks'
 import { useAuthStore } from '@/stores'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { StatusBadge } from '@/components/shared/StatusBadge'
@@ -9,6 +9,7 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -64,6 +65,7 @@ export function SettingsPage() {
 function SettingsForm({ initialSettings }: { initialSettings: SystemSettings }) {
   const navigate = useNavigate()
   const testConnection = useTestProviderConnection()
+  const updateInferenceContentLogging = useUpdateInferenceContentLogging()
   const reloadConfig = useReloadConfig()
   const exportBackup = useExportBackup()
   const {
@@ -98,6 +100,7 @@ function SettingsForm({ initialSettings }: { initialSettings: SystemSettings }) 
   const [activeTab, setActiveTab] = useState<SettingsOperatorTab>('service')
   const [showReloadConfirm, setShowReloadConfirm] = useState(false)
   const [showExportConfirm, setShowExportConfirm] = useState(false)
+  const [showLoggingConfirm, setShowLoggingConfirm] = useState(false)
 
   // Auto-dismiss notices after 5 seconds
   useEffect(() => {
@@ -112,6 +115,25 @@ function SettingsForm({ initialSettings }: { initialSettings: SystemSettings }) 
     providers.forEach((provider) => ids.add(provider.id))
     return [...ids]
   }, [form.gateway.providerOrder, providers])
+
+  const handleInferenceContentLogging = (enabled: boolean) => {
+    if (!canOperate) return
+    setNotice(null)
+    updateInferenceContentLogging.mutate(enabled, {
+      onSuccess: (settings) => {
+        setRuntimeOverride({ source: initialSettings, settings })
+        setShowLoggingConfirm(false)
+        setNotice({
+          type: 'success',
+          message: enabled ? '敏感工具参数日志已开启' : '后续敏感工具参数日志已关闭',
+        })
+      },
+      onError: (error) => {
+        setShowLoggingConfirm(false)
+        setNotice({ type: 'error', message: error instanceof Error ? error.message : '日志设置更新失败' })
+      },
+    })
+  }
 
   const handleTestProvider = (providerId: string) => {
     if (!canOperate) return
@@ -266,27 +288,58 @@ function SettingsForm({ initialSettings }: { initialSettings: SystemSettings }) 
         </TabsContent>
 
         <TabsContent value="security">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2"><ShieldCheck className="h-4 w-4" />认证安全边界</CardTitle>
-              <CardDescription>展示数据面认证状态；Dashboard session、CSRF 与 Origin 保护由后端独立执行。</CardDescription>
-            </CardHeader>
-            <CardContent className="grid gap-3 md:grid-cols-3">
-              <RuntimeFact
-                label="数据面认证"
-                value={form.auth.enabled ? '已启用' : '未启用'}
-                hint="/v1 与受保护诊断端点"
-                status={form.auth.enabled ? 'ok' : 'error'}
-              />
-              <RuntimeFact
-                label="匿名访问"
-                value={form.auth.allowNoAuth ? '允许' : '拒绝'}
-                hint={form.auth.allowNoAuth ? '仅适合隔离的本机开发环境' : '未携带有效凭证的请求会被拒绝'}
-                status={form.auth.allowNoAuth ? 'error' : 'ok'}
-              />
-              <RuntimeFact label="Legacy Token 变量" value={form.auth.tokenEnvVar} hint="只显示变量名，不暴露值" mono />
-            </CardContent>
-          </Card>
+          <div className="space-y-4">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2"><ShieldCheck className="h-4 w-4" />认证安全边界</CardTitle>
+                <CardDescription>展示数据面认证状态；Dashboard session、CSRF 与 Origin 保护由后端独立执行。</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-3 md:grid-cols-3">
+                <RuntimeFact
+                  label="数据面认证"
+                  value={form.auth.enabled ? '已启用' : '未启用'}
+                  hint="/v1 与受保护诊断端点"
+                  status={form.auth.enabled ? 'ok' : 'error'}
+                />
+                <RuntimeFact
+                  label="匿名访问"
+                  value={form.auth.allowNoAuth ? '允许' : '拒绝'}
+                  hint={form.auth.allowNoAuth ? '仅适合隔离的本机开发环境' : '未携带有效凭证的请求会被拒绝'}
+                  status={form.auth.allowNoAuth ? 'error' : 'ok'}
+                />
+                <RuntimeFact label="Legacy Token 变量" value={form.auth.tokenEnvVar} hint="只显示变量名，不暴露值" mono />
+              </CardContent>
+            </Card>
+
+            <Card className="border-amber-300/70 dark:border-amber-800">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-amber-600" />工具参数敏感日志</CardTitle>
+                <CardDescription>控制模型调用未声明工具时，是否把完整工具参数写入当前服务日志。</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex flex-col gap-4 rounded-lg border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium">记录完整违规工具参数</p>
+                    <p className="text-xs text-muted-foreground">关闭时仍记录工具名、Provider 和处理动作，但不序列化参数内容。</p>
+                  </div>
+                  <Switch
+                    checked={form.inferenceContentLogging?.enabled ?? false}
+                    disabled={!canOperate || updateInferenceContentLogging.isPending}
+                    onCheckedChange={(enabled) => {
+                      if (enabled) setShowLoggingConfirm(true)
+                      else handleInferenceContentLogging(false)
+                    }}
+                    aria-label="记录完整违规工具参数"
+                  />
+                </div>
+                <div className="flex gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+                  <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                  <p>工具参数可能包含 API 密钥、文件内容、用户输入和个人数据。普通日志可能被采集、备份或转发；仅在排障确有需要时开启，关闭不会删除已写入的历史日志。</p>
+                </div>
+                {!canOperate && <p className="text-xs text-muted-foreground">只有管理员可以修改该开关。</p>}
+              </CardContent>
+            </Card>
+          </div>
         </TabsContent>
 
         <TabsContent value="limits">
@@ -429,6 +482,16 @@ function SettingsForm({ initialSettings }: { initialSettings: SystemSettings }) 
           </Card>
         </TabsContent>
       </Tabs>
+
+      <OperationConfirmDialog
+        open={showLoggingConfirm}
+        onOpenChange={setShowLoggingConfirm}
+        title="开启完整工具参数日志"
+        description="开启后，模型返回未声明工具时，完整参数会写入普通服务日志，可能包含密钥、文件内容、用户输入和个人数据，并可能被日志系统采集或备份。仅在受控排障期间开启。"
+        confirmLabel="确认开启敏感日志"
+        isPending={updateInferenceContentLogging.isPending}
+        onConfirm={() => handleInferenceContentLogging(true)}
+      />
 
       <OperationConfirmDialog
         open={showReloadConfirm}

@@ -3,7 +3,7 @@ export { useUsers, useUser, useApiKeys, useRevealApiKey, useTeams, useUpsertTeam
 export { useQuotas, useUpdateQuota, useCreateQuota, useDeleteQuota } from './use-quotas'
 export { useProviders, useProvider, useAliases, useToggleModel, useBulkToggleModels, useUpdateDefaultModel, useCreateProvider, useUpdateProvider, useSetProviderDisabled, useCreateProviderCredential, useUpdateProviderCredential, useSelectProviderCredential, useUpdateProviderCredentialPoolMode, useDeleteProviderCredential, useDeleteProvider, useDiscoverProviderModels, useCheckProviderBalance, useCreateAlias, useDeleteAlias, useUpdateDefaultProvider, useUpdateProviderOrder } from './use-models'
 export { useLogs, useLogById, useLatencyStats } from './use-logs'
-export { useSettings, useRouterStatus, useUpdateSettings, useTestProviderConnection, useReloadConfig, useAuditEvents, useExportBackup } from './use-settings'
+export { useSettings, useRouterStatus, useUpdateSettings, useUpdateInferenceContentLogging, useTestProviderConnection, useReloadConfig, useAuditEvents, useExportBackup } from './use-settings'
 export {
   useAdjustEnterpriseBudget,
   useEnterpriseBudget,

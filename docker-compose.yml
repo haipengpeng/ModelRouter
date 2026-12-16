@@ -9,7 +9,8 @@ services:
       POSTGRES_PASSWORD: ${MODELROUTER_POSTGRES_PASSWORD:?set MODELROUTER_POSTGRES_PASSWORD in .env}
       PGDATA: /var/lib/postgresql/18/docker
     volumes:
-      - modelrouter-postgres-18:/var/lib/postgresql
+      - ./data/postgres:/var/lib/postgresql
+#      - modelrouter-postgres-18:/var/lib/postgresql
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:
@@ -105,11 +106,12 @@ services:
   #       max-size: 10m
   #       max-file: 5
 
-volumes:
-  modelrouter-data:
-  modelrouter-postgres-18:
+#volumes:
+#  modelrouter-data:
+#  modelrouter-postgres-18:
 
 networks:
   default:
     name: modelrouter_default
 #    external: true
+

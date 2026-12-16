@@ -151,6 +151,7 @@ struct ControlInner {
     active_provider_credentials: BTreeMap<String, String>,
     provider_credential_pool_modes: BTreeMap<String, String>,
     provider_credential_health: BTreeMap<String, BTreeMap<String, ProviderCredentialHealthRecord>>,
+    inference_content_logging_enabled: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -184,6 +185,15 @@ struct ControlFile {
     provider_credential_pool_modes: BTreeMap<String, String>,
     #[serde(default)]
     provider_credential_health: Vec<ProviderCredentialHealthRecord>,
+    #[serde(default)]
+    inference_content_logging: InferenceContentLoggingRecord,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InferenceContentLoggingRecord {
+    #[serde(default)]
+    enabled: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1029,6 +1039,7 @@ impl ControlStore {
                 "activeProviderCredentials": {},
                 "providerCredentialPoolModes": {},
                 "providerCredentialHealth": [],
+                "inferenceContentLogging": {"enabled": false},
             }))?;
         if revision == 0 || redact_historical_control_errors(&mut file) {
             revision = store.compare_and_swap_json(revision, &file)?;
@@ -1108,6 +1119,7 @@ impl ControlStore {
                 active_provider_credentials: file.active_provider_credentials,
                 provider_credential_pool_modes: file.provider_credential_pool_modes,
                 provider_credential_health,
+                inference_content_logging_enabled: file.inference_content_logging.enabled,
             }),
             encryption_key: env_api_key_encryption_key()?,
             revision: AtomicU64::new(revision),
@@ -1124,6 +1136,33 @@ impl ControlStore {
             revision: AtomicU64::new(0),
             persistence_degraded: AtomicBool::new(false),
         }
+    }
+
+    pub fn inference_content_logging(&self) -> Result<bool, AppError> {
+        self.health_check()?;
+        Ok(self
+            .inner
+            .lock()
+            .expect("control lock poisoned")
+            .inference_content_logging_enabled)
+    }
+
+    pub fn inference_content_logging_revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    pub fn set_inference_content_logging(&self, enabled: bool) -> Result<(), AppError> {
+        let mut inner = self.inner.lock().expect("control lock poisoned");
+        if inner.inference_content_logging_enabled == enabled {
+            return Ok(());
+        }
+        let previous = inner.clone();
+        inner.inference_content_logging_enabled = enabled;
+        self.save_or_restore_locked(&mut inner, previous)?;
+        if self.store.is_none() {
+            self.revision.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(())
     }
 
     pub fn routing_config(&self) -> RoutingConfigSnapshot {
@@ -2629,6 +2668,9 @@ impl ControlStore {
                 .values()
                 .flat_map(|health| health.values().cloned())
                 .collect(),
+            inference_content_logging: InferenceContentLoggingRecord {
+                enabled: inner.inference_content_logging_enabled,
+            },
         };
         store.compare_and_swap_json(expected_revision, &file)
     }
@@ -3410,6 +3452,26 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn inference_content_logging_defaults_disabled_and_can_be_updated() {
+        let store = ControlStore::for_tests();
+        assert!(!store.inference_content_logging().unwrap());
+        assert_eq!(store.inference_content_logging_revision(), 0);
+
+        store.set_inference_content_logging(true).unwrap();
+        assert!(store.inference_content_logging().unwrap());
+        assert_eq!(store.inference_content_logging_revision(), 1);
+        store.set_inference_content_logging(false).unwrap();
+        assert!(!store.inference_content_logging().unwrap());
+        assert_eq!(store.inference_content_logging_revision(), 2);
+    }
+
+    #[test]
+    fn legacy_control_file_defaults_inference_content_logging_to_disabled() {
+        let file: ControlFile = serde_json::from_value(json!({"teams": [], "apiKeys": []})).unwrap();
+        assert!(!file.inference_content_logging.enabled);
     }
 
     #[test]

@@ -2,6 +2,11 @@
 default_provider = "deepseek"
 provider_order = ["deepseek"]
 
+[tool_validation]
+# off preserves current behavior; block rejects undeclared tool names;
+# correct_once retries one undeclared tool response and then blocks.
+mode = "off"
+
 [server]
 bind = "127.0.0.1:38082"
 max_request_body_bytes = 33554432

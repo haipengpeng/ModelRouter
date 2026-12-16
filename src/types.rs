@@ -264,7 +264,8 @@ pub fn anthropic_error_event(error: &AppError) -> Result<Event, AppError> {
         AppError::Transport(_)
         | AppError::Upstream { .. }
         | AppError::UpstreamProtocol(_)
-        | AppError::ToolArgumentsInvalid { .. } => "api_error",
+        | AppError::ToolArgumentsInvalid { .. }
+        | AppError::UndeclaredToolCall { .. } => "api_error",
         AppError::Io(_) | AppError::Json(_) => "server_error",
     };
 

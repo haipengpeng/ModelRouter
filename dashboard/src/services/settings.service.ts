@@ -39,6 +39,20 @@ export const settingsService = {
     return mockDelay(mockSettingsStore)
   },
 
+  updateInferenceContentLogging: (enabled: boolean): Promise<SystemSettings> => {
+    if (!isMockMode) {
+      return api.put('/admin/settings', { inferenceContentLogging: { enabled } })
+    }
+    mockSettingsStore = {
+      ...mockSettingsStore,
+      inferenceContentLogging: {
+        enabled,
+        revision: mockSettingsStore.inferenceContentLogging.revision + 1,
+      },
+    }
+    return mockDelay(mockSettingsStore)
+  },
+
   updateDefaultProvider: async (providerId: string): Promise<void> => {
     if (!isMockMode) {
       await api.put('/admin/settings', { gateway: { defaultProvider: providerId } })
