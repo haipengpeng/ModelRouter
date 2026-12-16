@@ -364,6 +364,28 @@ strict_schema_guard_request() {
   ' "$model"
 }
 
+undeclared_tool_request() {
+  local model="$1"
+  local stream="$2"
+  local marker="$3"
+  node -e '
+    process.stdout.write(JSON.stringify({
+      model: process.argv[1],
+      max_tokens: 64,
+      stream: process.argv[2] === "true",
+      tools: [{
+        name: "read_file",
+        input_schema: {
+          type: "object",
+          properties: { path: { type: "string" } },
+          required: ["path"]
+        }
+      }],
+      messages: [{ role: "user", content: process.argv[3] }]
+    }));
+  ' "$model" "$stream" "$marker"
+}
+
 post_message() {
   local payload="$1"
   curl_local -sS -m "$timeout_secs" \
@@ -622,12 +644,19 @@ const server = http.createServer(async (req, res) => {
   const lastText = typeof lastMessage?.content === "string" ? lastMessage.content : "";
   const parallelFixture = lastText.includes("MODELROUTER_PARALLEL_TOOL_FIXTURE");
 
+  const correction = lastText.includes("The previous response called a tool that was not declared");
+  const correctableFixture = (body.messages || []).some((message) => String(message.content || "").includes("MODELROUTER_UNDECLARED_THEN_VALID"));
+  const blockedFixture = (body.messages || []).some((message) => String(message.content || "").includes("MODELROUTER_UNDECLARED_TWICE"));
+  const undeclaredName = blockedFixture || (correctableFixture && !correction) ? "unknown_tool" : "read_file";
+
   if (body.stream) {
     res.writeHead(200, {
       "content-type": "text/event-stream",
       "cache-control": "no-cache"
     });
-    if (parallelFixture) {
+    if (correctableFixture || blockedFixture) {
+      res.write(`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_correction","function":{"name":"${undeclaredName}","arguments":"{\\"path\\":\\"Cargo.toml\\"}"}}]},"finish_reason":null,"index":0}]}\n\n`);
+    } else if (parallelFixture) {
       res.write('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_parallel_read","function":{"name":"read_file","arguments":"{\\"path\\":"}},{"index":1,"id":"call_parallel_lookup","function":{"name":"lookup_symbol","arguments":"{\\"symbol\\":"}}]},"finish_reason":null,"index":0}]}\n\n');
       res.write('data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\\"ToolResponsePolicy\\"}"}},{"index":0,"function":{"arguments":"\\"Cargo.toml\\"}"}}]},"finish_reason":null,"index":0}]}\n\n');
     } else {
@@ -637,6 +666,26 @@ const server = http.createServer(async (req, res) => {
     res.write('data: {"choices":[{"delta":{},"finish_reason":"tool_calls","index":0}]}\n\n');
     res.write("data: [DONE]\n\n");
     res.end();
+    return;
+  }
+
+  if (correctableFixture || blockedFixture) {
+    writeJson(res, {
+      id: "chatcmpl_undeclared_tool_fixture",
+      choices: [{
+        finish_reason: "tool_calls",
+        message: {
+          role: "assistant",
+          content: "",
+          tool_calls: [{
+            id: "call_correction",
+            type: "function",
+            function: { name: undeclaredName, arguments: "{\"path\":\"Cargo.toml\"}" }
+          }]
+        }
+      }],
+      usage: { prompt_tokens: 12, completion_tokens: 4 }
+    });
     return;
   }
 
@@ -904,6 +953,48 @@ run_parallel_tool_use_roundtrip() {
   ok "Anthropic parallel Tool Use mapped to OpenAI parallel_tool_calls=true"
 }
 
+run_undeclared_tool_correction() {
+  local stream="$1"
+  local before after status payload
+  before="$(wc -l < "$mock_log_file" | tr -d ' ')"
+  payload="$(undeclared_tool_request "$test_model" "$stream" "MODELROUTER_UNDECLARED_THEN_VALID")"
+  if [[ "$stream" == "true" ]]; then
+    status="$(post_message_stream "$payload")"
+  else
+    status="$(post_message "$payload")"
+  fi
+  expect_status "$status" "200" "undeclared tool correction stream=$stream"
+  if grep -q 'unknown_tool' "$body_file"; then
+    printf '[fail] first undeclared tool leaked to client for stream=%s\n' "$stream" >&2
+    exit 1
+  fi
+  after="$(wc -l < "$mock_log_file" | tr -d ' ')"
+  if [[ $((after - before)) -ne 2 ]]; then
+    die "undeclared tool correction expected exactly two upstream calls for stream=$stream"
+  fi
+  if ! tail -n 1 "$mock_log_file" | grep -q 'The previous response called a tool that was not declared'; then
+    die "correction request did not contain the fixed tool instruction"
+  fi
+  ok "undeclared tool was corrected exactly once for stream=$stream"
+
+  before="$after"
+  payload="$(undeclared_tool_request "$test_model" "$stream" "MODELROUTER_UNDECLARED_TWICE")"
+  if [[ "$stream" == "true" ]]; then
+    status="$(post_message_stream "$payload")"
+  else
+    status="$(post_message "$payload")"
+  fi
+  expect_status "$status" "502" "repeated undeclared tool block stream=$stream"
+  if [[ "$(json_get "$body_file" "error.code" || true)" != "undeclared_tool_call" ]]; then
+    die "repeated undeclared tool did not return undeclared_tool_call"
+  fi
+  after="$(wc -l < "$mock_log_file" | tr -d ' ')"
+  if [[ $((after - before)) -ne 2 ]]; then
+    die "repeated undeclared tool expected exactly two upstream calls for stream=$stream"
+  fi
+  ok "second undeclared tool was blocked without a third call for stream=$stream"
+}
+
 run_strict_response_rejections() {
   local status
 
@@ -952,6 +1043,8 @@ run_tool_use_roundtrip
 
 if [[ "$mode" == "mock" ]]; then
   run_parallel_tool_use_roundtrip
+  run_undeclared_tool_correction false
+  run_undeclared_tool_correction true
   run_strict_response_rejections
   assert_mock_received_parallel_false
 fi

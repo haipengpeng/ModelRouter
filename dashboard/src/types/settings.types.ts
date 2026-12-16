@@ -2,6 +2,7 @@ export interface SystemSettings {
   server: ServerSettings
   auth: AuthSettings
   gateway: GatewaySettings
+  inferenceContentLogging: InferenceContentLoggingSettings
   smartRouting: SmartRoutingSettings
   rateLimits: RateLimitSettings
   runtime?: RuntimeSettings
@@ -23,6 +24,11 @@ export interface AuthSettings {
 export interface GatewaySettings {
   defaultProvider: string
   providerOrder: string[]
+}
+
+export interface InferenceContentLoggingSettings {
+  enabled: boolean
+  revision: number
 }
 
 export interface SmartRoutingSettings {

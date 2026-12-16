@@ -482,6 +482,7 @@ fn collect_eligible_candidates(
                 provider_id: candidate.provider.clone(),
                 provider,
                 model: candidate.model.clone(),
+                tool_validation_mode: request.config.tool_validation_mode,
             },
             quality: candidate.quality,
             latency_hint_ms: candidate.latency_hint_ms,
@@ -520,6 +521,7 @@ fn candidate_rejection(
         provider_id: candidate.provider.clone(),
         provider: provider.clone(),
         model: candidate.model.clone(),
+        tool_validation_mode: request.config.tool_validation_mode,
     };
     if request.exchange.validate_provider(&resolved).is_err() {
         return Ok(Some("capability"));
@@ -723,6 +725,7 @@ fn static_route_attempts(
             provider_id: provider_id.clone(),
             provider: provider.clone(),
             model,
+            tool_validation_mode: config.tool_validation_mode,
         });
     }
 
@@ -862,6 +865,7 @@ mod tests {
                     },
                 )]),
             },
+            tool_validation_mode: crate::config::ToolValidationMode::Off,
         }
     }
 

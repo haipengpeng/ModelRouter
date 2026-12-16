@@ -26,6 +26,14 @@ export function useUpdateSettings() {
   })
 }
 
+export function useUpdateInferenceContentLogging() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (enabled: boolean) => settingsService.updateInferenceContentLogging(enabled),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.settings }),
+  })
+}
+
 export function useTestProviderConnection() {
   return useMutation({
     mutationFn: (providerId: string) => settingsService.testProviderConnection(providerId),
