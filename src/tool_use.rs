@@ -128,7 +128,10 @@ impl ToolResponsePolicy {
             allowed_names: Some(allowed_names),
             enforce_outbound_names: body.get("tools").is_some()
                 && (mode != ToolValidationMode::Off),
-            correction_allowed: mode == ToolValidationMode::CorrectOnce,
+            correction_allowed: matches!(
+                mode,
+                ToolValidationMode::CorrectOnce | ToolValidationMode::CorrectOnceTmpLog
+            ),
             input_validators: HashMap::new(),
             minimum_calls: 0,
             maximum_calls: None,

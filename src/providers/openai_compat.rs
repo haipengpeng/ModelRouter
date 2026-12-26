@@ -10,6 +10,7 @@ use axum::{
     },
 };
 use serde_json::{Value, json};
+use tracing::info;
 
 use crate::{
     config::{
@@ -339,6 +340,11 @@ pub async fn messages(
         }
         validate_anthropic_to_openai_fidelity(&request)?;
     }
+    let diagnostic_logging = resolved.provider_id == "ollama"
+        && resolved.tool_validation_mode.logs_inference_content();
+    if diagnostic_logging {
+        info!(diagnostic = "correct_once_tmp_log", direction = "client_request", body = %serde_json::to_value(&request)?, "temporary inference body log");
+    }
     let tool_policy = ToolResponsePolicy::for_anthropic_request(&request, &resolved.provider.tool_use)?;
     let strict_tool_name_validation = tool_policy.is_strict();
     let outbound_tool_policy = ToolResponsePolicy::from_outbound_body_with_mode(
@@ -359,7 +365,10 @@ pub async fn messages(
                     resolved.tool_validation_mode,
                 )?;
             apply_buffered_generation_defaults(&mut body);
-            let upstream = state.transport.post_json(&url, &headers, &body).await?;
+            let upstream = state
+                .transport
+                .post_json_with_diagnostics(&url, &headers, &body, diagnostic_logging)
+                .await?;
             let usage = pricing::openai_usage_if_present(&upstream);
             if outbound_tool_policy.requires_response_validation() {
                 outbound_tool_policy
@@ -400,11 +409,14 @@ pub async fn messages(
         let body = anthropic_request_body(&request, &resolved, true)?;
         let outbound_tool_policy =
             ToolResponsePolicy::from_outbound_body_with_mode(
-                    ToolProtocol::OpenAi,
-                    &body,
-                    resolved.tool_validation_mode,
-                )?;
-        let frames = state.transport.post_json_sse(url, headers, body).await?;
+                ToolProtocol::OpenAi,
+                &body,
+                resolved.tool_validation_mode,
+            )?;
+        let frames = state
+            .transport
+            .post_json_sse_with_diagnostics(url, headers, body, diagnostic_logging)
+            .await?;
         let frames = if outbound_tool_policy.requires_response_validation() {
             collect_and_validate_openai_tool_stream(frames, &outbound_tool_policy).await?
         } else {
@@ -438,7 +450,10 @@ pub async fn messages(
         if let Some(repair) = &repair {
             apply_tool_argument_repair(&mut body, repair)?;
         }
-        let response = state.transport.post_json(&url, &headers, &body).await?;
+        let response = state
+            .transport
+            .post_json_with_diagnostics(&url, &headers, &body, diagnostic_logging)
+            .await?;
         let outbound_tool_policy =
             ToolResponsePolicy::from_outbound_body_with_mode(
                     ToolProtocol::OpenAi,
@@ -503,7 +518,38 @@ fn anthropic_request_body(
     apply_reasoning_config(request, &resolved.provider.reasoning, &mut body)?;
     apply_sampling_config(request, &resolved.provider.sampling, &mut body)?;
     apply_tool_use_capabilities(&mut body, &resolved.provider.tool_use)?;
+    if resolved.provider_id == "ollama" {
+        normalize_ollama_system_messages(&mut body);
+    }
     Ok(body)
+}
+
+fn normalize_ollama_system_messages(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+
+    let mut system_parts = Vec::new();
+    messages.retain(|message| {
+        if message.get("role").and_then(Value::as_str) != Some("system") {
+            return true;
+        }
+        if let Some(content) = message.get("content").and_then(Value::as_str)
+            && !content.trim().is_empty()
+        {
+            system_parts.push(content.to_owned());
+        }
+        false
+    });
+    if !system_parts.is_empty() {
+        messages.insert(
+            0,
+            json!({
+                "role": "system",
+                "content": system_parts.join("\n\n")
+            }),
+        );
+    }
 }
 
 fn apply_tool_use_capabilities(
@@ -718,6 +764,35 @@ mod tests {
                 },
             )]),
         }
+    }
+
+    #[test]
+    fn ollama_moves_mid_conversation_system_messages_before_user_query() {
+        let mut body = json!({
+            "messages": [
+                {"role": "system", "content": "Base instructions."},
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "Environment context."}
+            ]
+        });
+
+        normalize_ollama_system_messages(&mut body);
+
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(body["messages"][0]["role"], "system");
+        assert_eq!(
+            body["messages"][0]["content"],
+            "Base instructions.\n\nEnvironment context."
+        );
+        assert_eq!(body["messages"][1]["role"], "user");
+        assert_eq!(body["messages"][1]["content"], "hi");
+    }
+
+    #[test]
+    fn tool_validation_diagnostic_logging_is_enabled_only_in_tmp_log_mode() {
+        assert!(crate::config::ToolValidationMode::CorrectOnceTmpLog.logs_inference_content());
+        assert!(!crate::config::ToolValidationMode::CorrectOnce.logs_inference_content());
+        assert!(!crate::config::ToolValidationMode::Off.logs_inference_content());
     }
 
     #[tokio::test]

@@ -732,6 +732,16 @@ async fn handle_inference(
         ));
     }
     let stream = exchange.stream;
+    let diagnostic_content_logging = resolved.provider_id == "ollama"
+        && resolved.tool_validation_mode.logs_inference_content();
+    if diagnostic_content_logging {
+        info!(
+            diagnostic = "correct_once_tmp_log",
+            direction = "client_request",
+            body = %exchange.diagnostic_value()?,
+            "temporary inference body log"
+        );
+    }
     let stream_permit = if stream {
         match state.stream_permits.clone().try_acquire_owned() {
             Ok(permit) => Some(permit),
