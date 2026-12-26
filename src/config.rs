@@ -37,15 +37,21 @@ pub enum ToolValidationMode {
     Off,
     Block,
     CorrectOnce,
+    CorrectOnceTmpLog,
 }
 
 impl ToolValidationMode {
+    pub(crate) fn logs_inference_content(self) -> bool {
+        self == Self::CorrectOnceTmpLog
+    }
+
     #[allow(dead_code)]
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Block => "block",
             Self::CorrectOnce => "correct_once",
+            Self::CorrectOnceTmpLog => "correct_once_tmp_log",
         }
     }
 }
@@ -3466,6 +3472,7 @@ mod tests {
             ("off", ToolValidationMode::Off),
             ("block", ToolValidationMode::Block),
             ("correct_once", ToolValidationMode::CorrectOnce),
+            ("correct_once_tmp_log", ToolValidationMode::CorrectOnceTmpLog),
         ] {
             let document = format!("[tool_validation]\nmode = \"{value}\"");
             let file: FileConfig = toml::from_str(&document).unwrap();

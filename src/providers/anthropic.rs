@@ -509,7 +509,6 @@ mod tests {
             ToolProtocol::Anthropic,
             &json!({"tools": [{"name": "read_file"}]}),
             crate::config::ToolValidationMode::CorrectOnce,
-            crate::config::ToolValidationMode::CorrectOnce,
         )
         .unwrap();
 

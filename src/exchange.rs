@@ -664,6 +664,14 @@ impl ExchangeRequest {
         matches!(&self.source, ClientRequest::Anthropic(_))
     }
 
+    pub(crate) fn diagnostic_value(&self) -> Result<Value, AppError> {
+        match &self.source {
+            ClientRequest::Anthropic(request) => serde_json::to_value(request),
+            ClientRequest::OpenAiChat(request) => serde_json::to_value(request),
+        }
+        .map_err(AppError::from)
+    }
+
     pub(crate) fn into_source(self) -> ClientRequest {
         self.source
     }

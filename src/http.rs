@@ -97,6 +97,19 @@ impl HttpTransport {
         headers: &[Header],
         body: &serde_json::Value,
     ) -> Result<serde_json::Value, AppError> {
+        self.post_json_with_diagnostics(url, headers, body, false).await
+    }
+
+    pub async fn post_json_with_diagnostics(
+        &self,
+        url: &str,
+        headers: &[Header],
+        body: &serde_json::Value,
+        log_content: bool,
+    ) -> Result<serde_json::Value, AppError> {
+        if log_content {
+            tracing::info!(diagnostic = "correct_once_tmp_log", direction = "outbound_request", endpoint = url, body = %body, "temporary inference body log");
+        }
         let started = Instant::now();
         let response = self
             .client
@@ -109,6 +122,9 @@ impl HttpTransport {
             .map_err(request_error)?;
         let status = response.status();
         let body = response_body(response, self.max_response_bytes).await?;
+        if log_content {
+            tracing::info!(diagnostic = "correct_once_tmp_log", direction = "upstream_response", endpoint = url, status = status.as_u16(), body = %String::from_utf8_lossy(&body), "temporary inference body log");
+        }
 
         debug!(
             upstream_url = url,
@@ -171,6 +187,19 @@ impl HttpTransport {
         headers: Vec<Header>,
         body: serde_json::Value,
     ) -> Result<SseFrameStream, AppError> {
+        self.post_json_sse_with_diagnostics(url, headers, body, false).await
+    }
+
+    pub async fn post_json_sse_with_diagnostics(
+        &self,
+        url: String,
+        headers: Vec<Header>,
+        body: serde_json::Value,
+        log_content: bool,
+    ) -> Result<SseFrameStream, AppError> {
+        if log_content {
+            tracing::info!(diagnostic = "correct_once_tmp_log", direction = "outbound_request", endpoint = url.as_str(), body = %body, "temporary inference body log");
+        }
         let transport = self.clone();
         let started = Instant::now();
         let response = tokio::time::timeout(
@@ -201,6 +230,9 @@ impl HttpTransport {
                 transport.stream_idle_timeout,
             )
             .await?;
+            if log_content {
+                tracing::info!(diagnostic = "correct_once_tmp_log", direction = "upstream_response", endpoint = url.as_str(), status = status.as_u16(), body = %String::from_utf8_lossy(&body), "temporary inference body log");
+            }
             return Err(AppError::Upstream {
                 status: status.as_u16(),
                 body: sanitize_error_body(&body),
@@ -229,6 +261,9 @@ impl HttpTransport {
                 transport.stream_idle_timeout,
             )
             .await?;
+            if log_content {
+                tracing::info!(diagnostic = "correct_once_tmp_log", direction = "upstream_response", endpoint = url.as_str(), status = status.as_u16(), body = %String::from_utf8_lossy(&body), "temporary inference body log");
+            }
             return Err(AppError::UpstreamProtocol(format!(
                 "upstream SSE endpoint returned `{content_type}` instead of text/event-stream: {}",
                 sanitize_error_body(&body)
@@ -300,6 +335,9 @@ impl HttpTransport {
                             &mut data,
                             &mut raw_body,
                         ) {
+                            if log_content {
+                                tracing::info!(diagnostic = "correct_once_tmp_log", direction = "upstream_response_stream", endpoint = url.as_str(), status = status.as_u16(), body = %frame.data, "temporary inference body log");
+                            }
                             event_received_bytes = 0;
                             yielded_frame = true;
                             yield frame;
